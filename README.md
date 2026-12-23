@@ -1,6 +1,6 @@
 # মায়ের দোয়া এরিনা (Mayer Dua Arena)
 
-Website and booking system for an indoor football turf. Bangla, mobile first.
+Website and booking system for an indoor football turf. Bangla by default, English at `/en`, mobile first.
 
 ## Run it on your computer
 
@@ -19,9 +19,13 @@ Site: http://127.0.0.1:4321. Staff panel: http://127.0.0.1:4321/admin, local pas
 2. **Tables.** Run `npm run db:migrate` with `DATABASE_URL` set to that string. Run it again after any update that adds a file to `db/`.
 3. **Password.** `npm run admin:password -- "a long password"` prints `ADMIN_PASSWORD_HASH` and `SESSION_SECRET`.
 4. **Host.** Import this repository in Vercel and add the variables from `.env.example`. `SITE_URL` must be the real address.
-5. **Open the doors.** Log in at `/admin`, open সেটিংস, check every price, enter the phone and bKash/Nagad numbers and the address, and save. Until this first save the public site shows no prices and takes no bookings.
+5. **Open the doors.** Log in at `/admin`, open সেটিংস, check every price, enter the phone and bKash/Nagad numbers and save. Address, map, photos and wording are under ওয়েবসাইট. Until this first save the public site shows no prices and takes no bookings.
 
 To host on your own server instead: `npm run build`, then `npm start` with the same variables, behind HTTPS.
+
+### Change the site without code
+
+Staff panel → ওয়েবসাইট (Website): colours, headline, notice bar, and every section of the home page. Sections can be switched off, moved, or added; questions, facilities and photos can be added and removed. Each text has a Bangla and an English box; an empty one falls back to the other. The live site follows within about a minute (pages are cached for speed; slots are always checked live).
 
 ### Payments
 
@@ -47,7 +51,8 @@ Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for an instant message on every 
 | --- | --- |
 | `db/` | Database schema |
 | `src/lib/engine.ts` | All booking rules |
-| `src/lib/time.ts` | Arena days, hours, Bangla formatting |
+| `src/lib/time.ts` | Arena days, hours, formatting in both languages |
+| `src/lib/site.ts` | Themes, sections and default wording the owner can change |
 | `src/scene/` | The 3D arena (one shader, runs in a worker) |
 | `src/components/` | Booking, ticket and staff screens |
 | `tests/` | Rules under heavy contention, and full browser journeys |

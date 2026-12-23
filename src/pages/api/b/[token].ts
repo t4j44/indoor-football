@@ -15,7 +15,7 @@ export const POST = handle(async (ctx) => {
   } else if (i.action === 'gateway') {
     if (!gatewayOn()) throw new AppError('gateway', 'এই পেমেন্ট মাধ্যম চালু নেই।');
     const { booking, paymentId } = await startGateway(db(), token);
-    return { url: await createCheckout(booking, paymentId, siteUrl(ctx.request)) };
+    return { url: await createCheckout(booking, paymentId, siteUrl(ctx.request), i.lang === 'en') };
   } else if (i.action === 'cancel') {
     await notify('গ্রাহক বুকিং বাতিল করেছেন', await customerCancel(db(), token));
   } else if (i.action === 'review') {

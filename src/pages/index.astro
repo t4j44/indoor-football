@@ -1,33 +1,33 @@
 ---
 import Page from '../layouts/Page.astro';
+import { Legend } from '../components/Board';
 import { db } from '../lib/db';
-import { availability, getSettings } from '../lib/engine';
+import { availability } from '../lib/engine';
 import { gatewayOn } from '../lib/gateway';
-import { BANDS, arenaToday, bn, hourRange, taka } from '../lib/time';
-const s = await getSettings(db());
-const open = s.configured && s.acceptOnline;
+import { CACHE, shell } from '../lib/pages';
+import { daysHtml, firstDay, slotsHtml } from '../lib/quick';
+import { say } from '../lib/site';
+import { BANDS, fmt, tr } from '../lib/time';
+const { lang } = Astro.locals, t = tr(lang), { num, taka, hourRange } = fmt(lang), home = lang === 'en' ? '/en' : '';
+const { s, images, reviews } = await shell();
+const site = s.site, open = s.configured && s.acceptOnline;
 const days = await availability(db(), s);
-const reviews = await db()`select name, rating, body from reviews where approved order by created_at desc limit 6`;
-Astro.response.headers.set('cache-control', 'public, max-age=0, s-maxage=30, stale-while-revalidate=300');
-const lines = (t: string) => t.split('\n').map((l) => l.trim()).filter(Boolean);
-const dayRun = (from: number, to: number) => hourRange(Math.max(from, s.openFrom), Math.min(to, s.openTo));
+const day = firstDay(days, 'evening');
+Astro.response.headers.set('cache-control', CACHE);
+const lines = (x: string) => x.split('\n').map((l) => l.trim()).filter(Boolean);
 const bands = BANDS.map((b, i) => ({ ...b, to: BANDS[i + 1]?.from ?? 30 })).filter((b) => b.to > s.openFrom && b.from < s.openTo);
-const pays = gatewayOn() ? 'বিকাশ, নগদ, রকেট বা কার্ড' : [s.bkash && 'বিকাশ', s.nagad && 'নগদ'].filter(Boolean).join(' বা ');
-const faq = [
-  ['স্লট বুক করতে কত সময় লাগে?', 'এক মিনিটের মতো। দিন আর সময় বেছে নাম ও মোবাইল নম্বর দিন, তারপর অ্যাডভান্স পাঠান। কোনো অ্যাকাউন্ট খুলতে হয় না।'],
-  ['পুরো টাকা কি আগে দিতে হবে?', `না। ${taka(s.advance)} অ্যাডভান্স দিলেই হয়, বাকিটা মাঠে এসে দেবেন। চাইলে পুরো টাকা একসঙ্গেও দিতে পারেন।`],
-  ['টাকা দেওয়ার সময় অন্য কেউ স্লট নিয়ে নিলে?', `নিতে পারবে না। নাম ও নম্বর দেওয়ার সঙ্গে সঙ্গে স্লটটি ${bn(s.holdMinutes)} মিনিট শুধু আপনার জন্য রাখা থাকে।`],
-  ['রাত ১টার স্লট কোন তারিখে ধরব?', 'যে রাতে খেলতে আসছেন, সেই দিনটাই বাছুন। বৃহস্পতিবার রাত ১টা মানে বৃহস্পতিবার দিবাগত রাত। বুকিংয়ের সময় ক্যালেন্ডারের তারিখও লেখা থাকে।'],
-  ['বুকিং বাতিল করলে টাকা ফেরত পাব?', `খেলা শুরুর অন্তত ${bn(s.cancelHours)} ঘণ্টা আগে বাতিল করলে টাকা ফেরত পাবেন। আপনার বুকিং পেজ থেকেই বাতিল করা যায়।`],
-];
+const pays = gatewayOn() ? t('বিকাশ, নগদ, রকেট বা কার্ডে', 'bKash, Nagad, Rocket or card') : [s.bkash && t('বিকাশ', 'bKash'), s.nagad && t('নগদ', 'Nagad')].filter(Boolean).join(t(' বা ', ' or ')) + t('ে', '');
+const fill = (x: string) => x.replaceAll('{advance}', taka(s.advance)).replaceAll('{hold}', num(s.holdMinutes)).replaceAll('{cancel}', num(s.cancelHours)).replaceAll('{max}', num(s.maxSlots));
+const address = say(lang, site.address), directions = lines(say(lang, site.directions));
+const week = t('রবি–বৃহস্পতি', 'Sun–Thu'), end = t('শুক্র–শনি', 'Fri–Sat');
 ---
-<Page title="মায়ের দোয়া এরিনা | ইনডোর ফুটবল টার্ফ বুকিং" over s={s}>
-  <script type="speculationrules" slot="head" is:inline set:html={JSON.stringify({ prefetch: [{ urls: ['/booking'], eagerness: 'moderate' }] })} />
-  <section class="hero" data-light="evening">
+<Page title={t('ইনডোর ফুটবল টার্ফ বুকিং', 'Indoor football turf booking')} over s={s}>
+  <script type="speculationrules" slot="head" is:inline set:html={JSON.stringify({ prefetch: [{ urls: [home + '/booking'], eagerness: 'moderate' }] })} />
+  <section class="hero">
     <canvas id="arena" aria-hidden="true"></canvas>
     <div class="say wrap">
-      <h1>আজ রাতে <br />খেলা হোক</h1>
-      <p>ইনডোর টার্ফ, নিজের দল, নিজের সময়। ফাঁকা স্লট দেখে মোবাইল থেকেই বুক করুন।</p>
+      <h1>{say(lang, site.headline)}</h1>
+      <p>{say(lang, site.intro)}</p>
     </div>
   </section>
 
@@ -35,78 +35,88 @@ const faq = [
     <div class="deck">
       {open ? (
         <>
-          <h2 id="qh" class="sr">দ্রুত বুকিং</h2>
-          <div class="days" id="qdays"></div>
-          <div class="times" id="qbands" role="group" aria-label="খেলার সময়">
-            {bands.map((b) => <button type="button" data-band={b.id} aria-pressed={String(b.id === 'evening')}>{b.short}</button>)}
+          <h2 id="qh" class="sr">{t('দ্রুত বুকিং', 'Quick booking')}</h2>
+          <div class="days" id="qdays" set:html={daysHtml(lang, days, day)} />
+          <div class="times" id="qbands" role="group" aria-label={t('খেলার সময়', 'Time of day')}>
+            {bands.map((b) => <button type="button" data-band={b.id} aria-pressed={String(b.id === 'evening')}>{b.short[lang]}</button>)}
           </div>
-          <div class="slots" id="qslots" aria-live="polite"></div>
-          <a class="btn wide" id="qall" href="/booking">সব স্লট দেখুন</a>
+          <Legend lang={lang} show="fbh" />
+          <div class="slots" id="qslots" aria-live="polite" set:html={slotsHtml(lang, days, day, 'evening', s)} />
+          <a class="btn wide" id="qall" href={`${home}/booking#day=${day}`}>{t('সব স্লট দেখুন', 'See every slot')}</a>
         </>
       ) : (
         <div class="stack" style="justify-items:center;text-align:center;padding:14px 0">
-          <h2 id="qh">অনলাইন বুকিং শিগগিরই চালু হচ্ছে</h2>
-          {s.phone && <a class="btn" href={'tel:' + s.phone}>কল করে বুক করুন</a>}
+          <h2 id="qh">{t('অনলাইন বুকিং শিগগিরই চালু হচ্ছে', 'Online booking opens soon')}</h2>
+          {s.phone && <a class="btn" href={'tel:' + s.phone}>{t('কল করে বুক করুন', 'Call to book')}</a>}
         </div>
       )}
     </div>
   </section>
 
-  {s.configured && (
-    <section class="sec wrap" id="price">
-      <h2>দাম আগে থেকেই জানা</h2>
-      <p class="soft">প্রতি ঘণ্টা, পুরো দলের জন্য।</p>
-      <div class="table">
-        <table class="num">
-          <thead><tr><th scope="col">সময়</th><th scope="col">রবি–বৃহস্পতি</th><th scope="col">শুক্র–শনি</th></tr></thead>
-          <tbody>
-            {bands.map((b) => (
-              <tr><th scope="row">{b.name}<small>{dayRun(b.from, b.to)}</small></th><td>{taka(s.weekday[b.id])}</td><td>{taka(s.weekend[b.id])}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  )}
+  {site.sections.filter((x) => x.on).map((x) => {
+    if (x.id === 'price' && s.configured) return (
+      <section class="sec wrap" id="price">
+        <h2>{t('দাম আগে থেকেই জানা', 'Know the price up front')}</h2>
+        <p class="soft">{t('প্রতি ঘণ্টা, পুরো দলের জন্য।', 'Per hour, for the whole team.')}</p>
+        <div class="table">
+          <table class="num">
+            <thead><tr><th scope="col">{t('সময়', 'Time')}</th><th scope="col">{week}</th><th scope="col">{end}</th></tr></thead>
+            <tbody>
+              {bands.map((b) => (
+                <tr><th scope="row">{b.name[lang]}<small>{hourRange(Math.max(b.from, s.openFrom), Math.min(b.to, s.openTo))}</small></th><td>{taka(s.weekday[b.id])}</td><td>{taka(s.weekend[b.id])}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    );
+    if (x.id === 'how') return (
+      <section class="how">
+        <div class="wrap">
+          <h2>{t('তিন ধাপে মাঠ আপনার', 'Yours in three steps')}</h2>
+          <ol>
+            <li><h3>{t('সময় বাছুন', 'Pick a time')}</h3><p>{t(`সবুজ ঘরগুলো ফাঁকা। চাইলে একসঙ্গে ${num(s.maxSlots)} ঘণ্টা পর্যন্ত নিন।`, `Green boxes are open. Take up to ${s.maxSlots} hours at once.`)}</p></li>
+            <li><h3>{t('অ্যাডভান্স দিন', 'Pay the advance')}</h3><p>{t(`${pays.length > 1 ? pays : 'মোবাইল পেমেন্টে'} ${taka(s.advance)}। এই সময়টুকু স্লট শুধু আপনার জন্য ধরা থাকে।`, `${taka(s.advance)} by ${pays || 'mobile payment'}. The slot is held for you while you pay.`)}</p></li>
+            <li><h3>{t('টিকিট নিয়ে মাঠে আসুন', 'Bring your ticket')}</h3><p>{t('নিশ্চিত হলেই বুকিং পেজে টিকিট। এক চাপে দলের গ্রুপে সময় জানিয়ে দিন।', 'It appears on your booking page once confirmed. Share the time with your team in one tap.')}</p></li>
+          </ol>
+        </div>
+      </section>
+    );
+    if (x.id === 'facilities' && site.facilities.length) return (
+      <section class="sec wrap"><h2>{t('মাঠে যা পাবেন', 'At the arena')}</h2><ul class="fac">{site.facilities.map((f) => <li>{say(lang, f)}</li>)}</ul></section>
+    );
+    if (x.id === 'gallery' && images.length) return (
+      <section class="sec wrap"><h2>{t('মাঠের ছবি', 'Photos')}</h2>
+        <ul class="pics">{images.map((i, n) => <li><a href={`/img/${i.id}-l`}><img src={`/img/${i.id}-s`} width={i.width} height={i.height} loading="lazy" decoding="async" alt={t(`মাঠের ছবি ${num(n + 1)}`, `Arena photo ${n + 1}`)} /></a></li>)}</ul>
+      </section>
+    );
+    if (x.id === 'location' && address) return (
+      <section class="sec wrap" id="contact">
+        <h2>{t('মাঠে আসার পথ', 'How to find us')}</h2>
+        <p style="margin-top:8px">{address}</p>
+        {directions.length > 0 && <ol class="path">{directions.map((d) => <li>{d}</li>)}</ol>}
+        {site.mapUrl && <a class="btn dark" style="margin-top:18px" href={site.mapUrl} target="_blank" rel="noopener">{t('ম্যাপে দেখুন', 'Open the map')}</a>}
+      </section>
+    );
+    if (x.id === 'reviews' && reviews.length) return (
+      <section class="sec wrap"><h2>{t('যারা খেলে গেছেন', 'From people who played here')}</h2>
+        <div class="revs">{reviews.map((r) => <figure class="panel"><p role="img" aria-label={t(`৫-এ ${num(r.rating)}`, `${r.rating} out of 5`)} class="star">{'★'.repeat(r.rating)}</p><blockquote>{r.body}</blockquote><figcaption class="soft">{r.name}</figcaption></figure>)}</div>
+      </section>
+    );
+    if (x.id === 'faq' && s.configured && site.faq.length) return (
+      <section class="sec wrap" id="faq">
+        <h2>{t('যা জেনে নেওয়া ভালো', 'Good to know')}</h2>
+        <div class="faq">{site.faq.map((f) => <details><summary>{fill(say(lang, f.q))}</summary><p>{fill(say(lang, f.a))}</p></details>)}</div>
+      </section>
+    );
+    if (x.title && x.body && (say(lang, x.title) || say(lang, x.body))) return (
+      <section class="sec wrap own"><h2>{say(lang, x.title)}</h2>{lines(fill(say(lang, x.body))).map((p) => <p>{p}</p>)}</section>
+    );
+    return null;
+  })}
+  <div class="end"></div>
 
-  <section class="how">
-    <div class="wrap">
-      <h2>তিন ধাপে মাঠ আপনার</h2>
-      <ol>
-        <li><h3>সময় বাছুন</h3><p>যে স্লটগুলো উঁচু হয়ে আছে, সেগুলো ফাঁকা। চাইলে একসঙ্গে {bn(s.maxSlots)} ঘণ্টা পর্যন্ত নিন।</p></li>
-        <li><h3>অ্যাডভান্স দিন</h3><p>{pays ? pays + 'ে' : 'মোবাইল পেমেন্টে'} {taka(s.advance)}। এই সময়টুকু স্লট শুধু আপনার জন্য ধরা থাকে।</p></li>
-        <li><h3>টিকিট নিয়ে মাঠে আসুন</h3><p>নিশ্চিত হলেই বুকিং পেজে টিকিট। এক চাপে দলের গ্রুপে সময় জানিয়ে দিন।</p></li>
-      </ol>
-    </div>
-  </section>
-
-  {lines(s.facilities).length > 0 && (
-    <section class="sec wrap"><h2>মাঠে যা পাবেন</h2><ul class="fac">{lines(s.facilities).map((f) => <li>{f}</li>)}</ul></section>
-  )}
-
-  {s.address && (
-    <section class="sec wrap" id="contact">
-      <h2>মাঠে আসার পথ</h2>
-      <p style="margin-top:8px">{s.address}</p>
-      {lines(s.directions).length > 0 && <ol class="path">{lines(s.directions).map((d) => <li>{d}</li>)}</ol>}
-      {s.mapUrl && <a class="btn dark" style="margin-top:18px" href={s.mapUrl} target="_blank" rel="noopener">ম্যাপে দেখুন</a>}
-    </section>
-  )}
-
-  {reviews.length > 0 && (
-    <section class="sec wrap"><h2>যারা খেলে গেছেন</h2>
-      <div class="revs">{reviews.map((r) => <figure class="panel"><p aria-label={`৫-এ ${bn(r.rating)}`} class="star">{'★'.repeat(r.rating)}</p><blockquote>{r.body}</blockquote><figcaption class="soft">{r.name}</figcaption></figure>)}</div>
-    </section>
-  )}
-
-  {s.configured && (
-    <section class="sec wrap" id="faq">
-      <h2>যা জেনে নেওয়া ভালো</h2>
-      <div class="faq">{faq.map(([q, a]) => <details><summary>{q}</summary><p>{a}</p></details>)}</div>
-    </section>
-  )}
-
-  <script type="application/json" id="data" set:html={JSON.stringify({ days, weekday: s.weekday, weekend: s.weekend })} />
+  <script type="application/json" id="data" set:html={JSON.stringify({ days, day, weekday: s.weekday, weekend: s.weekend })} />
 </Page>
 
 <style>
@@ -119,14 +129,17 @@ const faq = [
   .say h1 br { display: none; }
   .say p { font-size: 1rem; line-height: 1.45; margin-top: 4px; max-width: 34ch; color: #e3f1ea; }
   .quick { position: relative; z-index: 2; margin-top: -54px; }
-  .deck { background: var(--bg); border-radius: 22px; padding: 16px 16px 20px; box-shadow: 0 7px 0 #c3d6cc, 0 24px 40px -18px #05201955; display: grid; gap: 14px; }
+  .deck { background: var(--bg); border-radius: 22px; padding: 16px 16px 20px; box-shadow: 0 7px 0 var(--edge), 0 24px 40px -18px #05201955; display: grid; gap: 14px; }
   .deck :global(.days) { margin-inline: -16px; padding-inline: 16px; scroll-padding-inline: 16px; }
-  .times { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); grid-auto-flow: column; gap: 4px; background: #dbe8e1; border-radius: 12px; padding: 4px; }
+  .times { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); grid-auto-flow: column; gap: 4px; background: var(--tint); border-radius: 12px; padding: 4px; }
   .times button { border: 0; background: none; min-height: 44px; border-radius: 9px; font-weight: 650; padding: 4px; }
-  .times button[aria-pressed='true'] { background: #fff; box-shadow: 0 2px 0 #b9cec4; }
-  #qslots { min-height: 144px; align-content: start; }
+  .times button[aria-pressed='true'] { background: #fff; box-shadow: 0 2px 0 var(--edge); }
+  #qslots { align-content: start; }
   .sec, .how { content-visibility: auto; contain-intrinsic-size: auto 480px; }
-  .sec { padding-block: 72px 0; }
+  .own p { margin-top: 10px; } .own a { font-weight: 650; }
+  .pics { list-style: none; padding: 4px var(--pad) 12px; margin: 16px calc(var(--pad) * -1) 0; display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: var(--pad); }
+  .pics li { flex: none; scroll-snap-align: start; } .pics img { display: block; height: 240px; width: auto; max-width: 84vw; object-fit: cover; border-radius: 14px; background: var(--tint); }
+  .sec { padding-block: 72px 0; } .end { height: 80px; }
   .table { margin-top: 20px; background: #fff; border-radius: 18px; padding: 6px 18px; max-width: 760px; }
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: right; padding: 13px 0; } th:first-child { text-align: left; }
@@ -134,16 +147,17 @@ const faq = [
   tbody tr { border-top: 1px solid var(--line); }
   tbody th { font-weight: 650; line-height: 1.3; } tbody small { display: block; font-weight: 400; color: var(--soft); font-size: .88rem; }
   td { font-size: 1.2rem; font-weight: 700; }
-  .how { margin-top: 80px; padding-block: 64px; background: var(--pitch); color: #fff; }
+  .how { margin-top: 72px; padding-block: 64px; background: var(--pitch); color: #fff; }
   .how ol { list-style: none; padding: 0; margin-top: 26px; display: grid; gap: 26px; counter-reset: n; }
   .how li { counter-increment: n; display: grid; grid-template-columns: 52px 1fr; column-gap: 14px; }
   .how li::before { content: counter(n, bengali); grid-row: span 2; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%; background: var(--gold); color: var(--ink); font-size: 1.5rem; font-weight: 750; box-shadow: 0 4px 0 var(--gold-edge); }
-  .how p { color: #d3e8dd; margin-top: 2px; }
+  :global(:lang(en)) .how li::before { content: counter(n); }
+  .how p { color: var(--pale); margin-top: 2px; }
   .fac { columns: 260px; margin-top: 18px; padding-left: 20px; } .fac li { padding: 4px 0; }
-  .path { margin-top: 14px; padding-left: 24px; list-style: bengali; } .path li { padding: 4px 0; }
+  .path { margin-top: 14px; padding-left: 24px; list-style: bengali; } :global(:lang(en)) .path { list-style: decimal; } .path li { padding: 4px 0; }
   .revs { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; margin-top: 20px; }
   .revs blockquote { margin: 6px 0 10px; } .revs figure { margin: 0; } .star { color: #a86a00; }
-  .faq { margin: 18px 0 80px; max-width: 760px; }
+  .faq { margin: 18px 0 0; max-width: 760px; }
   details { border-bottom: 1px solid var(--line); }
   summary { cursor: pointer; padding: 16px 0; font-weight: 650; font-size: 1.08rem; list-style-position: outside; margin-left: 20px; }
   details p { padding: 0 0 18px 20px; color: var(--soft); }
@@ -156,40 +170,35 @@ const faq = [
     .quick { margin-top: -84px; }
     .deck { padding: 20px 24px 26px; } .deck :global(.days) { margin-inline: -24px; padding-inline: 24px; }
     .times { justify-self: start; min-width: 460px; }
-    #qslots { min-height: 66px; } #qall { justify-self: start; width: auto; }
+    #qall { justify-self: start; width: auto; }
     .how ol { grid-template-columns: repeat(3, 1fr); gap: 40px; }
   }
 </style>
 
+
 <script>
-  import { arenaToday, bandOf, bn, dayNum, monthName, relDay, hourRange, slotStart, taka, type Band } from '../lib/time';
-  import { priceOf } from '../lib/settings';
+  import type { Band } from '../lib/time';
+  import { daysHtml, slotsHtml } from '../lib/quick';
   const $ = (id: string) => document.getElementById(id)!;
+  const lang = document.documentElement.lang === 'en' ? 'en' : 'bn';
   const data = JSON.parse($('data').textContent!);
   let light: ((b: Band) => void) | null = null;
   let band: Band = 'evening';
 
   if ($('qslots')) {
-    const today = arenaToday();
-    data.days = data.days.filter((d: any) => d.day >= today);
-    const free = (d: any) => [...d.state].map((c: string, i: number) => (c === 'f' && slotStart(d.day, i + 6) > Date.now() ? i + 6 : 0)).filter(Boolean);
-    const inBand = (d: any) => free(d).filter((h) => bandOf(h) === band);
-    let day = data.days.find((d: any) => inBand(d).length)?.day ?? today;
+    let day: string = data.day;
     const draw = () => {
-      $('qdays').innerHTML = data.days.map((d: any) => {
-        const n = free(d).length;
-        return `<button type="button" class="day${n ? '' : ' full'}" data-day="${d.day}" aria-pressed="${d.day === day}"><span>${relDay(d.day)}</span><b>${dayNum(d.day)}</b><small>${n ? bn(n) + ' ফাঁকা' : 'সব বুকড'}</small></button>`;
-      }).join('');
-      const list = inBand(data.days.find((d: any) => d.day === day));
-      $('qslots').innerHTML = list.length
-        ? list.map((h) => `<a class="slot" style="text-decoration:none" href="/booking?day=${day}&h=${h}"><b>${hourRange(h)}</b><span>${taka(priceOf(data, day, h))}</span></a>`).join('')
-        : `<p class="soft" style="grid-column:1/-1;align-self:center">${dayNum(day)} ${monthName(day)} এই সময়ে ফাঁকা স্লট নেই। অন্য সময় বা দিন দেখুন।</p>`;
-      ($('qall') as HTMLAnchorElement).href = '/booking?day=' + day;
+      if (!data.days.some((d: any) => d.day === day)) day = data.days[0].day;
+      const x = $('qdays').scrollLeft;
+      $('qdays').innerHTML = daysHtml(lang, data.days, day);
+      $('qdays').scrollLeft = x;
+      $('qslots').innerHTML = slotsHtml(lang, data.days, day, band, data);
+      ($('qall') as HTMLAnchorElement).hash = 'day=' + day;
     };
     $('qdays').onclick = (e) => {
       const b = (e.target as Element).closest<HTMLElement>('[data-day]');
       if (!b) return;
-      const x = $('qdays').scrollLeft; day = b.dataset.day!; draw(); $('qdays').scrollLeft = x;
+      day = b.dataset.day!; draw();
       $('qdays').querySelector<HTMLElement>(`[data-day="${day}"]`)!.focus({ preventScroll: true });
     };
     $('qbands').onclick = (e) => {
@@ -199,9 +208,10 @@ const faq = [
       $('qbands').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
       light?.(band); draw();
     };
-    draw();
-    // The page may come from cache, so always check the live state once.
-    fetch('/api/slots').then((r) => r.json()).then((r) => { if (r.days && JSON.stringify(r.days) !== JSON.stringify(data.days)) { data.days = r.days; draw(); } }).catch(() => {});
+    // The page may come from cache, so always check the live state, and again whenever the customer comes back.
+    const live = () => fetch('/api/slots').then((r) => r.json()).then((r) => { if (r.days && JSON.stringify(r.days) !== JSON.stringify(data.days)) { data.days = r.days; draw(); } }).catch(() => {});
+    live();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) live(); });
   }
 
   // The 3D scene loads only after everything useful is on screen and usable.

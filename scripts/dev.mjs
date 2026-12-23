@@ -11,7 +11,7 @@ await migrate(pg.url);
 const sql = postgres(pg.url, { max: 1 });
 const demo = {
   configured: true, acceptOnline: true, phone: '01XXX-XXXXXX', whatsapp: '', bkash: '01XXX-XXXXXX', nagad: '01XXX-XXXXXX',
-  address: '', mapUrl: '', directions: '', facilities: '',
+
 };
 await sql`insert into settings (id, data) values (1, ${sql.json(demo)}) on conflict do nothing`;
 await sql.end();

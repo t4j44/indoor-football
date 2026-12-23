@@ -13,9 +13,9 @@ export const handle = (fn: (ctx: APIContext) => Promise<unknown>) => async (ctx:
     return json({ error: 'server', message: 'কিছু একটা সমস্যা হয়েছে। একটু পরে আবার চেষ্টা করুন।' }, 500);
   }
 };
-export const body = async (ctx: APIContext): Promise<any> => {
+export const body = async (ctx: APIContext, limit = 20000): Promise<any> => {
   const text = await ctx.request.text();
-  if (text.length > 20000) throw new AppError('too_big', 'অনুরোধটি সঠিক নয়।', 413);
+  if (text.length > limit) throw new AppError('too_big', 'অনুরোধটি সঠিক নয়।', 413);
   try { const v = JSON.parse(text || '{}'); if (v && typeof v === 'object') return v; } catch {}
   throw new AppError('bad_json', 'অনুরোধটি সঠিক নয়।');
 };

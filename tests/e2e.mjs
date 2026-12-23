@@ -79,7 +79,7 @@ try {
     await press(rakib, 'এগিয়ে যান'); await fill(rakib, 'রাকিব হাসান', '০১৭১১২২৩৩৪৪'); await shot(rakib, 'details');
   });
   await step('a rival with the same slot open loses politely and is told why', async () => {
-    await sumon.goto(`${SITE}/booking?day=${day}&h=20`); await pick(sumon, 21);
+    await sumon.goto(`${SITE}/booking#day=${day}&h=20`); await pick(sumon, 21);
     await press(sumon, 'এগিয়ে যান'); await fill(sumon, 'সুমন', '01811223344');
     await press(rakib, 'স্লট ধরে রাখুন'); await text(rakib, 'রাখা আছে'); await shot(rakib, 'pay');
     await press(sumon, 'স্লট ধরে রাখুন'); await text(sumon, 'নিয়ে নিয়েছে');
@@ -121,7 +121,7 @@ try {
     assert.ok((await sql`select sum(amount)::int as n from payments where status = 'refund_due'`)[0].n > 500);
   });
   await step('automatic gateway: pay, return, confirmed, replay changes nothing, forgery refused', async () => {
-    await sumon.goto(`${SITE}/booking?day=${day}&h=23`); await sumon.waitForFunction(() => !document.querySelector('astro-island[ssr]'));
+    await sumon.goto(`${SITE}/booking#day=${day}&h=23`); await sumon.waitForFunction(() => !document.querySelector('astro-island[ssr]'));
     await press(sumon, 'এগিয়ে যান'); await fill(sumon, 'সুমন', '01811223344'); await press(sumon, 'স্লট ধরে রাখুন'); await press(sumon, 'অনলাইনে দিন');
     await sumon.waitForFunction(() => location.port === '4332');
     const t = new URL(sumon.url()).searchParams.get('t');
@@ -130,6 +130,64 @@ try {
     await Promise.all([press(sumon, 'pay'), send('val-' + t), send('val-' + t)]);
     await text(sumon, 'মাঠে দেখা হবে');
     assert.deepEqual([...await sql`select status, paid from bookings where phone = '01811223344'`], [{ status: 'confirmed', paid: 500 }]);
+  });
+  await step('English: whole booking, colours, all-days board', async () => {
+    const p = await person();
+    await p.goto(SITE); await p.$eval('.lang', (a) => a.click()); await text(p, 'See every slot'); await shot(p, 'en-home');
+    assert.equal(await p.$eval('html', (h) => h.lang), 'en');
+    await p.goto(SITE + '/en/booking'); await p.waitForFunction(() => !document.querySelector('astro-island[ssr]')); await press(p, 'All days');
+    await p.waitForSelector(`[data-cell="${day}:23"].c-b:disabled`); await p.$eval(`[data-cell="${day}:14"].c-f`, (b) => b.click());
+    await p.waitForSelector(`[data-cell="${day}:14"][aria-pressed=true]`); await shot(p, 'en-board');
+    await press(p, 'Continue'); await fill(p, 'Karim', '01511223344'); await shot(p, 'en-details'); await press(p, 'Hold my slot'); await text(p, 'Your slot is on hold');
+    assert.match(p.url(), /\/en\/b\//); await shot(p, 'en-pay');
+    await p.type('.tick .field input', 'bka7h2k9qx'); await press(p, 'Submit TrxID'); await text(p, 'already been used');
+    assert.equal(/[\u0985-\u09B9]/.test(await p.evaluate(() => document.querySelector('main').innerText)), false, 'Bangla left on an English page');
+    await press(p, 'Cancel booking'); await press(p, 'Yes, cancel'); await text(p, 'Booking cancelled'); await p.browserContext().close();
+  });
+  await step('owner customises the website: colours, sections, questions, photos', async () => {
+    await admin.bringToFront(); await press(admin, 'ওয়েবসাইট'); await text(admin, 'ওয়েবসাইট সাজান');
+    const put = (label, v) => admin.$eval(`[aria-label="${label}"]`, (i, v) => { i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); }, v);
+    const up = '.secs > li:has([aria-label="শিরোনাম, বাংলা"]) [aria-label="উপরে নিন"]';
+    await admin.$$eval('.themes input', (l) => l[1].click());
+    await put('বড় শিরোনাম, বাংলা', 'চলো খেলি'); await put('বড় শিরোনাম, English', 'Let us play'); await put('উপরের নোটিশ, বাংলা', 'ঈদে খোলা');
+    await press(admin, 'সুবিধা'); await press(admin, 'সুবিধা যোগ করুন'); await admin.waitForSelector('[aria-label="সুবিধা ১, বাংলা"]'); await put('সুবিধা ১, বাংলা', 'পার্কিং <b>');
+    await press(admin, 'জিজ্ঞাসা'); await admin.waitForSelector('.tools .red'); const n = (await admin.$$('.tools .red')).length;
+    await admin.$eval('.tools .red', (b) => b.click()); await press(admin, 'হ্যাঁ, মুছুন'); await admin.waitForFunction((n) => document.querySelectorAll('.tools .red').length === n - 1, {}, n);
+    await press(admin, 'নতুন অংশ যোগ করুন'); await admin.waitForSelector('[aria-label="শিরোনাম, বাংলা"]'); await put('শিরোনাম, বাংলা', 'টুর্নামেন্ট'); await put('লেখা, বাংলা', 'প্রতি শুক্রবার।');
+    while (await admin.$eval(up, (b) => !b.disabled)) { await admin.$eval(up, (b) => b.click()); await new Promise((r) => setTimeout(r, 40)); }
+    await admin.$$eval('.switch', (l) => l.find((x) => x.ariaLabel.includes('দাম')).click()); await shot(admin, 'admin-site');
+    await press(admin, 'সেভ করুন'); await text(admin, 'ওয়েবসাইট সেভ হয়েছে');
+    const html = await (await fetch(SITE)).text(), en = await (await fetch(SITE + '/en')).text();
+    for (const x of ['--pitch:#0b4a75', 'চলো খেলি', 'ঈদে খোলা', 'পার্কিং &lt;b&gt;', 'টুর্নামেন্ট']) assert.ok(html.includes(x), x);
+    for (const x of ['id="price"', 'স্লট বুক করতে কত সময় লাগে']) assert.ok(!html.includes(x), x);
+    assert.ok(en.includes('Let us play') && en.includes('পার্কিং'));
+    assert.ok(html.indexOf('টুর্নামেন্ট') < html.indexOf('তিন ধাপে মাঠ'), 'the new section moved to the top');
+    assert.equal((await sql`select data from settings`)[0].data.bkash, '01XXX-TEST01');
+    await press(admin, 'ছবি'); const file = await admin.waitForSelector('input[type=file]'); await file.uploadFile('public/arena-d.webp'); await admin.waitForSelector('.thumbs img');
+    const [img] = await sql`select id, octet_length(large) as l, octet_length(small) as s from images`; assert.ok(img.s < img.l && img.s < 120000);
+    assert.ok((await (await fetch(SITE)).text()).includes(`/img/${img.id}-s`));
+    const r = await fetch(`${SITE}/img/${img.id}-s`); assert.equal(r.headers.get('content-type'), 'image/webp'); assert.match(r.headers.get('cache-control'), /immutable/);
+    await admin.$eval('.thumbs .red', (b) => b.click()); await press(admin, 'হ্যাঁ, মুছুন'); await admin.waitForFunction(() => !document.querySelector('.thumbs')); assert.equal((await fetch(`${SITE}/img/${img.id}-s`)).status, 404);
+    for (const a of ['site', 'image', 'imageDelete', 'couponDelete']) assert.equal((await post('/api/admin/' + a, {})).status, 401);
+    await rakib.bringToFront(); await rakib.goto(SITE); await shot(rakib, 'home-themed');
+  });
+  await step('staff: week board, coupons added and removed, panel in English', async () => {
+    await admin.bringToFront(); await press(admin, 'সময়সূচি'); await press(admin, 'পুরো সপ্তাহ'); await admin.waitForSelector('.board .c-k'); await admin.waitForSelector('.board .c-b'); await shot(admin, 'admin-week');
+    await admin.$eval('.board .c-k', (b) => b.click()); await admin.waitForSelector('.line.block');
+    admin.on('dialog', (d) => d.accept());
+    await press(admin, 'কুপন'); await admin.waitForSelector('[name=code]'); await admin.type('[name=code]', 'EID10'); await admin.type('[name=value]', '10'); await press(admin, 'কুপন তৈরি করুন'); await text(admin, '১০% ছাড়');
+    await admin.$eval('.cpn .red', (b) => b.click()); await admin.waitForFunction(() => !document.querySelector('.cpn')); assert.equal((await sql`select 1 from coupons`).length, 0);
+    await press(admin, 'EN'); await text(admin, 'Schedule');
+    for (const x of ['Verify', 'Report', 'Coupons', 'Website', 'Settings', 'Schedule']) {
+      await press(admin, x); await new Promise((r) => setTimeout(r, 250)); await shot(admin, 'admin-en-' + x);
+      const left = await admin.evaluate(() => [...document.querySelectorAll('.adm h2, .adm h3, .adm button:not([lang]):not(.line), .adm .field > span')].map((e) => e.innerText.replace(/রাকিব হাসান|সুমন|টুর্নামেন্ট/g, '')).filter((x) => /[\u0985-\u09B9]/.test(x)));
+      assert.deepEqual(left, [], x);
+    }
+    await admin.setViewport({ width: 1280, height: 800 }); await shot(admin, 'admin-desktop');
+  });
+  await step('nothing is wider than a phone', async () => {
+    const p = await person(360, 740);
+    for (const u of ['/', '/en', '/booking', '/en/booking', '/find', '/en/policy']) { await p.goto(SITE + u); const w = await p.evaluate(() => document.documentElement.scrollWidth); assert.ok(w <= 360, `${u} is ${w}px wide`); }
   });
   await step('40 people hit the API for one slot at once: one gets it', async () => {
     await sql`truncate attempts`;

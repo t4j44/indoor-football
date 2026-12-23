@@ -1,35 +1,36 @@
 ---
 import Page from '../layouts/Page.astro';
-import { db } from '../lib/db';
-import { getSettings } from '../lib/engine';
-import { bn, taka } from '../lib/time';
-const s = await getSettings(db());
+import { CACHE, shell } from '../lib/pages';
+import { fmt, tr } from '../lib/time';
+const { lang } = Astro.locals, t = tr(lang), { num, taka } = fmt(lang);
+const { s } = await shell();
+Astro.response.headers.set('cache-control', CACHE);
+const parts: [string, string, string[]][] = [
+  ['terms', t('শর্তাবলী', 'Terms'), [
+    t('প্রতিটি স্লট এক ঘণ্টার। সময় স্লট শুরু থেকেই গোনা হয়, দেরিতে এলে শেষের সময় বাড়ে না।', 'Each slot is one hour, counted from its start time. Arriving late does not extend it.'),
+    t(`নাম ও নম্বর দেওয়ার পর স্লট ${num(s.holdMinutes)} মিনিট রাখা থাকে। এর মধ্যে পেমেন্ট না এলে স্লট আবার খুলে যায়।`, `After you enter your name and number the slot is held for ${s.holdMinutes} minutes. Without a payment it opens again.`),
+    t('বিকাশ বা নগদে নিজে টাকা পাঠালে TrxID মিলিয়ে দেখার পর বুকিং নিশ্চিত হয়। ভুল TrxID দিলে বুকিং বাতিল হবে।', 'If you send the money yourself by bKash or Nagad, the booking is confirmed once we match the TrxID. A wrong TrxID cancels the booking.'),
+    t(`অ্যাডভান্স ${taka(s.advance)} দিলে বাকি টাকা খেলার আগে মাঠে দিতে হবে।`, `If you pay the ${taka(s.advance)} advance, the rest is due at the arena before the game.`),
+    t('রাত ১২টার পরের স্লট আগের দিনের রাত হিসেবে ধরা হয়। টিকিটে ক্যালেন্ডারের তারিখ লেখা থাকে।', 'Slots after midnight belong to the night of the day before. The ticket shows the calendar date.'),
+  ]],
+  ['refund', t('রিফান্ড নীতি', 'Refunds'), [
+    t(`খেলা শুরুর অন্তত ${num(s.cancelHours)} ঘণ্টা আগে বাতিল করলে দেওয়া টাকা ফেরত পাবেন।`, `Cancel at least ${s.cancelHours} hours before kick-off and you get your money back.`),
+    t('এর পরে বাতিল করলে অ্যাডভান্স ফেরতযোগ্য নয়।', 'After that, the advance is not refundable.'),
+    t('আমাদের কারণে মাঠ দিতে না পারলে সব টাকা ফেরত পাবেন।', 'If we cannot provide the pitch, you get everything back.'),
+    t('পেমেন্ট দেরিতে আসায় স্লট হাতছাড়া হলে পুরো টাকা ফেরত পাবেন।', 'If your payment arrives late and the slot is gone, you get a full refund.'),
+  ]],
+  ['privacy', t('গোপনীয়তা নীতি', 'Privacy'), [
+    t('বুকিংয়ের জন্য আপনার নাম, মোবাইল নম্বর আর পেমেন্টের TrxID রাখি। অপব্যবহার ঠেকাতে আইপি ঠিকানা এক দিনের মতো রাখা হয়।', 'We keep your name, mobile number and payment TrxID for the booking. IP addresses are kept for about a day to prevent abuse.'),
+    t('এই তথ্য শুধু বুকিং ও রিফান্ডের কাজে লাগে, বিক্রি করা হয় না।', 'This is used only for bookings and refunds, and is never sold.'),
+    t('বিজ্ঞাপন বা ট্র্যাকিং কুকি নেই। নাম ও নম্বর আপনার নিজের ফোনেও থাকে, যেন পরেরবার লিখতে না হয়।', 'There are no advertising or tracking cookies. Your name and number are also stored on your own phone so you need not type them again.'),
+    t('আপনার বুকিং লিংক যার কাছে থাকবে সে বুকিং দেখতে ও বাতিল করতে পারবে, তাই লিংকটি নিজের কাছে রাখুন।', 'Anyone with your booking link can see and cancel the booking, so keep it to yourself.'),
+  ]],
+];
 ---
-<Page title="শর্তাবলী ও নীতিমালা | মায়ের দোয়া এরিনা" s={s}>
+<Page title={t('শর্তাবলী ও নীতিমালা', 'Terms and policies')} s={s}>
   <div class="wrap doc">
-    <h1>শর্তাবলী ও নীতিমালা</h1>
-    <h2 id="terms">শর্তাবলী</h2>
-    <ul>
-      <li>প্রতিটি স্লট এক ঘণ্টার। সময় স্লট শুরু থেকেই গোনা হয়, দেরিতে এলে শেষের সময় বাড়ে না।</li>
-      <li>নাম ও নম্বর দেওয়ার পর স্লট {bn(s.holdMinutes)} মিনিট রাখা থাকে। এর মধ্যে পেমেন্ট না এলে স্লট আবার খুলে যায়।</li>
-      <li>বিকাশ বা নগদে নিজে টাকা পাঠালে TrxID মিলিয়ে দেখার পর বুকিং নিশ্চিত হয়। ভুল TrxID দিলে বুকিং বাতিল হবে।</li>
-      <li>অ্যাডভান্স {taka(s.advance)} দিলে বাকি টাকা খেলার আগে মাঠে দিতে হবে।</li>
-      <li>রাত ১২টার পরের স্লট আগের দিনের রাত হিসেবে ধরা হয়। টিকিটে ক্যালেন্ডারের তারিখ লেখা থাকে।</li>
-    </ul>
-    <h2 id="refund">রিফান্ড নীতি</h2>
-    <ul>
-      <li>খেলা শুরুর অন্তত {bn(s.cancelHours)} ঘণ্টা আগে বাতিল করলে দেওয়া টাকা ফেরত পাবেন।</li>
-      <li>এর পরে বাতিল করলে অ্যাডভান্স ফেরতযোগ্য নয়।</li>
-      <li>আমাদের কারণে মাঠ দিতে না পারলে সব টাকা ফেরত পাবেন।</li>
-      <li>পেমেন্ট দেরিতে আসায় স্লট হাতছাড়া হলে পুরো টাকা ফেরত পাবেন।</li>
-    </ul>
-    <h2 id="privacy">গোপনীয়তা নীতি</h2>
-    <ul>
-      <li>বুকিংয়ের জন্য আপনার নাম, মোবাইল নম্বর আর পেমেন্টের TrxID রাখি। অপব্যবহার ঠেকাতে আইপি ঠিকানা এক দিনের মতো রাখা হয়।</li>
-      <li>এই তথ্য শুধু বুকিং ও রিফান্ডের কাজে লাগে, বিক্রি করা হয় না।</li>
-      <li>বিজ্ঞাপন বা ট্র্যাকিং কুকি নেই। নাম ও নম্বর আপনার নিজের ফোনেও থাকে, যেন পরেরবার লিখতে না হয়।</li>
-      <li>আপনার বুকিং লিংক যার কাছে থাকবে সে বুকিং দেখতে ও বাতিল করতে পারবে, তাই লিংকটি নিজের কাছে রাখুন।</li>
-    </ul>
+    <h1>{t('শর্তাবলী ও নীতিমালা', 'Terms and policies')}</h1>
+    {parts.map(([id, title, list]) => <><h2 id={id}>{title}</h2><ul>{list.map((x) => <li>{x}</li>)}</ul></>)}
   </div>
 </Page>
 <style>

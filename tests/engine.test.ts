@@ -4,7 +4,8 @@ import postgres from 'postgres';
 import { migrate, startPg } from '../scripts/pg.mjs';
 import { connect } from '../src/lib/db';
 import * as E from '../src/lib/engine';
-import { addDays, arenaToday, cleanPhone, hoursLabel, relDay, slotStart, taka } from '../src/lib/time';
+import { parseSite } from '../src/lib/site';
+import { addDays, arenaToday, cleanPhone, fmt, hoursLabel, relDay, slotStart, taka } from '../src/lib/time';
 
 let pg: any, sql: ReturnType<typeof connect>;
 const day = addDays(arenaToday(), 3);
@@ -172,4 +173,32 @@ test('time model: the arena day turns over at 6 AM Dhaka and 1 AM belongs to the
   expect(['2026-12-23', '2026-12-24', '2026-12-25'].map((d) => relDay(d, night))).toEqual(['এই রাত', 'আজ', 'কাল']);
   expect(taka(125000)).toBe('৳১,২৫,০০০');
   expect(['+880 1712-345678', '০১৭১২৩৪৫৬৭৮', '8801712345678', '1712345678'].map(cleanPhone)).toEqual(['01712345678', '01712345678', '01712345678', null]);
+});
+test('English dates and hours, including slots that cross noon and midnight', () => {
+  const f = fmt('en');
+  expect([11, 19, 23, 24, 29].map((h) => f.hourRange(h))).toEqual(['11 AM–12 PM', '7–8 PM', '11 PM–12 AM', '12–1 AM', '5–6 AM']);
+  expect(f.hoursLabel([20, 19, 22])).toBe('7–9 PM, 10–11 PM');
+  expect(f.dayLabel('2026-12-24')).toBe('Thursday, 24 December');
+  expect(f.taka(125000)).toBe('৳1,25,000');
+  expect(f.lateNote('2026-12-31', [25])).toContain('1 January');
+});
+test('week board tells staff bookings, holds, checks and closures apart, and never leaks that to the public', async () => {
+  const b = await E.createHold(sql, input({ hours: [18] }));
+  await E.submitTrx(sql, b.token, 'bkash', 'ABC1234567');
+  await E.createHold(sql, input({ hours: [19] }));
+  await lapse(await E.createHold(sql, input({ hours: [20] })));
+  await E.adminCreate(sql, { kind: 'booking', name: 'দল', phone: '01711111111', day, hours: [21] });
+  await E.adminCreate(sql, { kind: 'block', name: '', day, hours: [22] });
+  const { days } = await E.adminWeek(sql, day);
+  expect(days).toHaveLength(7);
+  expect(days[0].state.slice(12, 18)).toBe('rhfbkf');
+  expect((await E.availability(sql, await E.getSettings(sql), day, 1))[0].state.slice(12, 18)).toBe('bhfbbf');
+});
+test('website content: junk is dropped, built-in sections survive, booking stays closed until prices are saved', async () => {
+  const s = parseSite({ theme: 'url(x)', headline: {}, mapUrl: 'javascript:alert(1)', sections: [{ id: 'faq', on: 1 }, { id: 'faq', on: 1 }, { id: '__proto__' }, { id: 'cabcd1', on: true, title: { bn: 'ক' } }], facilities: [{ bn: ' ' }, { en: 'Parking' }], faq: [{ q: { bn: 'শুধু প্রশ্ন' } }] });
+  expect(s).toMatchObject({ theme: 'turf', mapUrl: '', facilities: [{ bn: '', en: 'Parking' }], faq: [] });
+  expect(s.headline.bn).not.toBe('');
+  expect(s.sections.map((x) => x.id).slice(0, 2)).toEqual(['faq', 'cabcd1']);
+  expect(s.sections).toHaveLength(8);
+  expect((await E.saveSettings(sql, { site: s }, false)).configured).toBe(false);
 });

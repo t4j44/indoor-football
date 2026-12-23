@@ -3,15 +3,18 @@ import Page from '../../layouts/Page.astro';
 import '../../styles/ticket.css';
 import Ticket from '../../components/Ticket';
 import { db } from '../../lib/db';
-import { AppError, getSettings, publicBooking } from '../../lib/engine';
+import { AppError, publicBooking } from '../../lib/engine';
 import { gatewayOn } from '../../lib/gateway';
+import { shell } from '../../lib/pages';
+import { say } from '../../lib/site';
+import { tr } from '../../lib/time';
+const { lang } = Astro.locals, t = tr(lang);
 const token = Astro.params.token!;
-const s = await getSettings(db());
-const b = await publicBooking(db(), token).catch((e) => { if (e instanceof AppError) return null; throw e; });
+const [{ s }, b] = await Promise.all([shell(), publicBooking(db(), token).catch((e) => { if (e instanceof AppError) return null; throw e; })]);
 if (!b) Astro.response.status = 404;
 Astro.response.headers.set('cache-control', 'no-store');
 ---
-<Page title="আপনার বুকিং | মায়ের দোয়া এরিনা" private s={s}>
-  {b ? <Ticket client:load token={token} first={b} ways={{ bkash: s.bkash, nagad: s.nagad, gateway: gatewayOn() }} whatsapp={s.whatsapp} phone={s.phone} address={s.address} cancelHours={s.cancelHours} />
-    : <div class="tick"><h1>বুকিং পাওয়া যায়নি</h1><p>লিংকটি পুরো কপি হয়েছে কি না দেখুন, অথবা কোড দিয়ে খুঁজুন।</p><a class="btn" href="/find">বুকিং খুঁজুন</a></div>}
+<Page title={t('আপনার বুকিং', 'Your booking')} private s={s}>
+  {b ? <Ticket client:load lang={lang} token={token} first={b} ways={{ bkash: s.bkash, nagad: s.nagad, gateway: gatewayOn() }} whatsapp={s.whatsapp} phone={s.phone} address={say(lang, s.site.address)} cancelHours={s.cancelHours} />
+    : <div class="tick"><h1>{t('বুকিং পাওয়া যায়নি', 'Booking not found')}</h1><p>{t('লিংকটি পুরো কপি হয়েছে কি না দেখুন, অথবা কোড দিয়ে খুঁজুন।', 'Check that the whole link was copied, or search with your code.')}</p><a class="btn" href={t('/find', '/en/find')}>{t('বুকিং খুঁজুন', 'Find a booking')}</a></div>}
 </Page>

@@ -5,11 +5,12 @@ import { AppError, type Booking } from './engine';
 const base = () => env('SSLCZ_BASE_URL') || (env('SSLCZ_MODE') === 'live' ? 'https://securepay.sslcommerz.com' : 'https://sandbox.sslcommerz.com');
 export const gatewayOn = () => !!(env('SSLCZ_STORE_ID') && env('SSLCZ_STORE_PASSWORD'));
 
-export async function createCheckout(b: Booking, paymentId: string, site: string) {
+export async function createCheckout(b: Booking, paymentId: string, site: string, en: boolean) {
+  const back = `${site}/api/pay/return${en ? '?l=en' : ''}`;
   const form = new URLSearchParams({
     store_id: env('SSLCZ_STORE_ID'), store_passwd: env('SSLCZ_STORE_PASSWORD'),
     total_amount: String(b.pay_now), currency: 'BDT', tran_id: paymentId,
-    success_url: `${site}/api/pay/return`, fail_url: `${site}/api/pay/return`, cancel_url: `${site}/api/pay/return`, ipn_url: `${site}/api/pay/ipn`,
+    success_url: back, fail_url: back, cancel_url: back, ipn_url: `${site}/api/pay/ipn`,
     cus_name: b.name, cus_email: `booking@${new URL(site).hostname}`, cus_phone: b.phone, cus_add1: 'Bangladesh', cus_city: 'Bangladesh', cus_country: 'Bangladesh',
     shipping_method: 'NO', product_name: `Turf booking ${b.code}`, product_category: 'Sports', product_profile: 'non-physical-goods',
   });

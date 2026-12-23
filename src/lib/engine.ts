@@ -37,8 +37,9 @@ export async function getSettings(sql: Q): Promise<Settings> {
   const [r] = await sql`select data from settings where id = 1`;
   return r ? parseSettings({ ...DEFAULTS, ...r.data }) : DEFAULTS;
 }
-export async function saveSettings(sql: Sql, input: unknown) {
-  const s = { ...parseSettings(input), configured: true };
+/** Saving prices and numbers opens the site; saving only its look leaves "configured" as it was. */
+export async function saveSettings(sql: Sql, input: unknown, configured = true) {
+  const s = { ...parseSettings(input), configured };
   await sql`insert into settings (id, data) values (1, ${sql.json(s as any)})
     on conflict (id) do update set data = excluded.data, updated_at = now()`;
   return s;
@@ -380,6 +381,19 @@ export async function adminOverview(sql: Sql, day: string) {
   return { day, state: avail.state, settings: s, bookings, review, refunds, reviews };
 }
 export type Overview = Awaited<ReturnType<typeof adminOverview>>;
+
+/** Seven days at a glance: f free, h paying, r waiting for staff, b booked, k closed by staff, p past, x shut. */
+export async function adminWeek(sql: Sql, from: string) {
+  const s = await getSettings(sql);
+  const [days, rows] = await Promise.all([
+    availability(sql, s, from, 7),
+    sql`select s.day, s.hour, case when b.kind = 'block' then 'k' when b.status = 'review' then 'r' when b.status = 'held' then 'h' else 'b' end as c
+      from slots s join bookings b on b.id = s.booking_id
+      where s.day >= ${from} and s.day < ${addDays(from, 7)} and not (b.status = 'held' and b.hold_expires_at <= now())`,
+  ]);
+  const by = new Map(rows.map((r) => [`${r.day}:${r.hour}`, r.c as string]));
+  return { days: days.map((d) => ({ day: d.day, state: [...d.state].map((c, i) => by.get(`${d.day}:${i + 6}`) ?? c).join('') })) };
+}
 
 export async function adminReport(sql: Sql, from: string, to: string) {
   const [[t], byHour] = await Promise.all([

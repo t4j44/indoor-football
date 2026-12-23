@@ -20,5 +20,5 @@ export async function POST(ctx: APIContext) {
   // A 500 makes the gateway send the notification again.
   if (ctx.params.kind === 'ipn') return new Response(failed ? 'retry' : 'ok', { status: failed ? 500 : 200 });
   const [r] = await db()`select b.token from payments p join bookings b on b.id = p.booking_id where p.id = ${form.get('tran_id') ?? ''}`;
-  return new Response(null, { status: 303, headers: { location: r ? '/b/' + r.token : '/' } });
+  return new Response(null, { status: 303, headers: { location: (ctx.url.searchParams.get('l') === 'en' ? '/en' : '') + (r ? '/b/' + r.token : '/') } });
 }

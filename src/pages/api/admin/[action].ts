@@ -1,6 +1,8 @@
 import { db } from '../../../lib/db';
 import * as E from '../../../lib/engine';
 import { SESSION, checkPassword, newSession, sessionAge } from '../../../lib/auth';
+import { forget } from '../../../lib/pages';
+import { addImage } from '../../../lib/images';
 import { addDays, arenaToday, isDay } from '../../../lib/time';
 import { body, handle, ip } from '../../../lib/http';
 
@@ -9,6 +11,8 @@ export const GET = handle(async (ctx) => {
   const day = isDay(q.get('day')) ? q.get('day')! : arenaToday();
   switch (ctx.params.action) {
     case 'overview': return E.adminOverview(db(), day);
+    case 'week': return E.adminWeek(db(), day);
+    case 'images': return { rows: await db()`select id, width, height from images order by position` };
     case 'search': return { rows: await E.adminSearch(db(), (q.get('q') ?? '').slice(0, 40)) };
     case 'coupons': return { rows: await db()`select * from coupons order by active desc, code` };
     case 'report': return E.adminReport(db(), isDay(q.get('from')) ? q.get('from')! : addDays(arenaToday(), -29), isDay(q.get('to')) ? q.get('to')! : arenaToday());
@@ -17,9 +21,10 @@ export const GET = handle(async (ctx) => {
 });
 
 export const POST = handle(async (ctx) => {
-  const i = await body(ctx);
+  const { action } = ctx.params;
+  const i = await body(ctx, action === 'image' ? 2_500_000 : action === 'site' ? 100_000 : undefined);
   const sql = db();
-  switch (ctx.params.action) {
+  switch (action) {
     case 'login': {
       if (!(await E.allow(sql, 'login:' + ip(ctx), 8, 15))) throw new E.AppError('slow_down', 'অনেকবার ভুল হয়েছে। ১৫ মিনিট পরে চেষ্টা করুন।', 429);
       if (!checkPassword(String(i.password ?? '').slice(0, 200))) throw new E.AppError('login', 'পাসওয়ার্ড ভুল।', 401);
@@ -34,10 +39,16 @@ export const POST = handle(async (ctx) => {
     case 'refunded': return E.adminRefunded(sql, i.id);
     case 'move': return E.adminMove(sql, i.id, i.day, i.hours);
     case 'create': return E.adminCreate(sql, i);
-    case 'settings': return E.saveSettings(sql, i);
+    // Each screen saves only its own part, on top of whatever is stored now.
+    case 'settings': { const now = await E.getSettings(sql); const s = await E.saveSettings(sql, { ...now, ...i, site: now.site }); forget(); return s; }
+    case 'site': { const now = await E.getSettings(sql); const s = await E.saveSettings(sql, { ...now, site: i }, now.configured); forget(); return s.site; }
+    case 'image': { const id = await addImage(sql, i); forget(); return { id }; }
+    case 'imageDelete': await sql`delete from images where id = ${String(i.id)}`; forget(); return;
+    case 'couponDelete': await sql`delete from coupons where code = ${String(i.code)}`; return;
     case 'review':
       if (i.approve) await sql`update reviews set approved = true where booking_id = ${String(i.id)}`;
       else await sql`delete from reviews where booking_id = ${String(i.id)}`;
+      forget();
       return;
     case 'coupon': {
       const code = String(i.code ?? '').trim().toUpperCase();

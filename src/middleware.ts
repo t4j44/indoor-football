@@ -16,7 +16,11 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   if (pathname.startsWith('/api/admin/') && pathname !== '/api/admin/login' && !validSession(ctx.cookies.get(SESSION)?.value))
     return json({ error: 'login', message: 'আবার লগইন করুন।' }, 401);
 
-  const res = await next();
+  // /en/... shows the same page in English. Separate addresses keep both languages cacheable and searchable.
+  const en = /^\/en(?=\/|$)/.test(pathname) && !pathname.startsWith('/en/api');
+  ctx.locals.lang = en ? 'en' : 'bn';
+  ctx.locals.path = (en ? pathname.slice(3) : pathname) || '/';
+  const res = en ? await next(ctx.locals.path + ctx.url.search) : await next();
   res.headers.set('x-content-type-options', 'nosniff');
   res.headers.set('x-frame-options', 'DENY');
   // Booking links carry a secret, so never pass them on to other sites.

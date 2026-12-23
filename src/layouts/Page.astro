@@ -1,38 +1,55 @@
 ---
 import '../styles/global.css';
 import type { Settings } from '../lib/settings';
+import { say, themeOf } from '../lib/site';
+import { tr } from '../lib/time';
 import { siteUrl } from '../lib/env';
 interface Props { title: string; description?: string; over?: boolean; bare?: boolean; private?: boolean; s?: Settings }
-const { title, description = 'মায়ের দোয়া এরিনা, ইনডোর ফুটবল টার্ফ। ফাঁকা স্লট দেখুন আর মোবাইল থেকেই বুক করুন।', over, bare, s } = Astro.props;
-const site = siteUrl(Astro.request);
+const { lang, path } = Astro.locals;
+const t = tr(lang), to = (p: string) => (lang === 'en' ? '/en' + (p === '/' ? '' : p) : p);
+const NAME = t('মায়ের দোয়া এরিনা', 'Mayer Dua Arena');
+const { title, description = t('মায়ের দোয়া এরিনা, ইনডোর ফুটবল টার্ফ। ফাঁকা স্লট দেখুন আর মোবাইল থেকেই বুক করুন।', 'Mayer Dua Arena, an indoor football turf. See open slots and book from your phone.'), over, bare, s } = Astro.props;
+const full = `${title} | ${NAME}`, site = siteUrl(Astro.request);
+const other = lang === 'en' ? path : '/en' + (path === '/' ? '' : path);
+const c = themeOf(s?.site.theme ?? 'turf');
+const colours = c.id === 'turf' ? undefined : `--pitch:${c.pitch};--deep:${c.deep};--blue:${c.plate};--bg:${c.bg};--line:${c.line};--soft:${c.soft}`;
+const address = s && say(lang, s.site.address), notice = s && say(lang, s.site.notice);
+const has = (id: string) => s?.site.sections.some((x) => x.id === id && x.on);
 ---
 <!doctype html>
-<html lang="bn">
+<html lang={lang} style={colours}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>{title}</title>
+    <title>{full}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#052019" />
+    <meta name="theme-color" content={c.deep} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="preload" href="/fonts/anek-bn.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/sign.woff2" as="font" type="font/woff2" crossorigin />
-    {Astro.props.private ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={site + Astro.url.pathname} />}
-    <meta property="og:title" content={title} />
+    {[400, 700].map((w) => <link rel="preload" href={`/fonts/anek-${t('bn', 'lat')}-${w}.woff2`} as="font" type="font/woff2" crossorigin />)}
+    {Astro.props.private ? <meta name="robots" content="noindex" /> : (
+      <>
+        <link rel="canonical" href={site + to(path)} />
+        <link rel="alternate" hreflang="bn" href={site + path} />
+        <link rel="alternate" hreflang="en" href={site + '/en' + (path === '/' ? '' : path)} />
+      </>
+    )}
+    <meta property="og:title" content={full} />
     <meta property="og:description" content={description} />
     <meta property="og:image" content={site + '/og.jpg'} />
-    <meta property="og:locale" content="bn_BD" />
+    <meta property="og:locale" content={t('bn_BD', 'en_US')} />
     <slot name="head" />
   </head>
   <body>
+    {!bare && notice && <div class="notice wrap"><p>{notice}</p></div>}
     {!bare && (
       <header class:list={['head wrap', { over }]}>
-        <a class="plate" href="/">মায়ের দোয়া এরিনা</a>
-        <nav aria-label="প্রধান মেনু">
-          <a class="opt" href="/#price">দাম</a>
-          <a class="opt" href="/#faq">জিজ্ঞাসা</a>
-          <a href="/find">আমার বুকিং</a>
+        <a class="plate" href={to('/')}>{NAME}</a>
+        <nav aria-label={t('প্রধান মেনু', 'Main menu')}>
+          {has('price') && s?.configured && <a class="opt" href={to('/') + '#price'}>{t('দাম', 'Prices')}</a>}
+          {has('faq') && <a class="opt" href={to('/') + '#faq'}>{t('জিজ্ঞাসা', 'Questions')}</a>}
+          <a href={to('/find')}>{t('আমার বুকিং', 'My booking')}</a>
           {s?.phone && <a class="opt num" href={'tel:' + s.phone}>{s.phone}</a>}
+          <a class="lang" href={other} lang={t('en', 'bn')} hreflang={t('en', 'bn')} aria-label={t('View in English', 'বাংলায় দেখুন')}>{t('EN', 'বাংলা')}</a>
         </nav>
       </header>
     )}
@@ -42,12 +59,12 @@ const site = siteUrl(Astro.request);
       <footer class="foot wrap">
         <div class="cols">
           <div>
-            <a class="plate" href="/" style="display:inline-flex">মায়ের দোয়া এরিনা</a>
-            {s?.address && <p style="margin-top:14px">{s.address}</p>}
+            <a class="plate" href={to('/')} style="display:inline-flex">{NAME}</a>
+            {address && <p style="margin-top:14px">{address}</p>}
             {s?.phone && <a class="num" href={'tel:' + s.phone}>{s.phone}</a>}
           </div>
-          <nav aria-label="ফুটার"><a href="/booking">স্লট বুক করুন</a><a href="/find">আমার বুকিং খুঁজুন</a><a href="/#faq">সাধারণ জিজ্ঞাসা</a></nav>
-          <nav aria-label="নীতিমালা"><a href="/policy#terms">শর্তাবলী</a><a href="/policy#refund">রিফান্ড নীতি</a><a href="/policy#privacy">গোপনীয়তা নীতি</a></nav>
+          <nav aria-label={t('ফুটার', 'Footer')}><a href={to('/booking')}>{t('স্লট বুক করুন', 'Book a slot')}</a><a href={to('/find')}>{t('আমার বুকিং খুঁজুন', 'Find my booking')}</a><a href={other} hreflang={t('en', 'bn')}>{t('English', 'বাংলা')}</a></nav>
+          <nav aria-label={t('নীতিমালা', 'Policies')}><a href={to('/policy') + '#terms'}>{t('শর্তাবলী', 'Terms')}</a><a href={to('/policy') + '#refund'}>{t('রিফান্ড নীতি', 'Refunds')}</a><a href={to('/policy') + '#privacy'}>{t('গোপনীয়তা নীতি', 'Privacy')}</a></nav>
         </div>
       </footer>
     )}

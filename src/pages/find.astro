@@ -1,25 +1,28 @@
 ---
 import Page from '../layouts/Page.astro';
 import '../styles/ticket.css';
-import { db } from '../lib/db';
-import { getSettings } from '../lib/engine';
-const s = await getSettings(db());
+import { CACHE, shell } from '../lib/pages';
+import { tr } from '../lib/time';
+const t = tr(Astro.locals.lang);
+const { s } = await shell();
+Astro.response.headers.set('cache-control', CACHE);
 ---
-<Page title="আমার বুকিং | মায়ের দোয়া এরিনা" s={s}>
+<Page title={t('আমার বুকিং', 'My booking')} s={s}>
   <form class="tick" id="find" novalidate>
-    <h1>আমার বুকিং</h1>
-    <label class="field"><span>মোবাইল নম্বর</span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="০১XXXXXXXXX" /></label>
-    <label class="field"><span>বুকিং কোড</span><input name="code" autocapitalize="characters" autocomplete="off" placeholder="MD-XXXXXX" /></label>
+    <h1>{t('আমার বুকিং', 'My booking')}</h1>
+    <label class="field"><span>{t('মোবাইল নম্বর', 'Mobile number')}</span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder={t('০১XXXXXXXXX', '01XXXXXXXXX')} /></label>
+    <label class="field"><span>{t('বুকিং কোড', 'Booking code')}</span><input name="code" autocapitalize="characters" autocomplete="off" placeholder="MD-XXXXXX" /></label>
     <p class="err" role="alert" id="msg" hidden></p>
-    <button class="btn">বুকিং দেখুন</button>
+    <button class="btn">{t('বুকিং দেখুন', 'Show my booking')}</button>
   </form>
 </Page>
 <script>
   import { api } from '../lib/client';
   const f = document.getElementById('find') as HTMLFormElement, msg = document.getElementById('msg')!;
+  const lang = document.documentElement.lang === 'en' ? 'en' : 'bn';
   f.onsubmit = async (e) => {
     e.preventDefault(); msg.hidden = true;
-    try { location.href = (await api('/api/find', Object.fromEntries(new FormData(f)))).url; }
+    try { location.href = (lang === 'en' ? '/en' : '') + (await api('/api/find', Object.fromEntries(new FormData(f)), lang)).url; }
     catch (err) { msg.textContent = (err as Error).message; msg.hidden = false; }
   };
 </script>

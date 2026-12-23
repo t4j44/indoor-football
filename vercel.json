@@ -1,1 +1,8 @@
-{ "framework": "astro", "regions": ["sin1"] }
+{
+  "framework": "astro",
+  "regions": ["sin1"],
+  "headers": [
+    { "source": "/fonts/(.*)", "headers": [{ "key": "cache-control", "value": "public, max-age=31536000, immutable" }] },
+    { "source": "/(.*).webp", "headers": [{ "key": "cache-control", "value": "public, max-age=604800" }] }
+  ]
+}
