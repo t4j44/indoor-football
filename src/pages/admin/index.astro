@@ -1,0 +1,7 @@
+---
+import Page from '../../layouts/Page.astro';
+import '../../styles/admin.css';
+import Admin from '../../components/Admin';
+Astro.response.headers.set('cache-control', 'no-store');
+---
+<Page title="এরিনা অ্যাডমিন" bare private><Admin client:only="preact" /></Page>

@@ -1,0 +1,142 @@
+// Whole journeys in a real browser against the built site: `npm run build && npm run test:e2e`
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { scryptSync } from 'node:crypto';
+import { existsSync, mkdirSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import postgres from 'postgres';
+import puppeteer from 'puppeteer-core';
+import { migrate, startPg } from '../scripts/pg.mjs';
+
+const CHROME = process.env.CHROME || ['C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync);
+const SITE = 'http://127.0.0.1:4331', GW = 'http://127.0.0.1:4332', shots = process.env.SHOTS;
+if (shots) mkdirSync(shots, { recursive: true });
+const pg = await startPg('.localdb/e2e', 5442, '-c fsync=off');
+const sql = postgres(pg.url, { max: 3, onnotice: () => {} });
+await sql`drop schema public cascade`; await sql`create schema public`;
+await migrate(pg.url);
+
+// Stand-in for SSLCommerz: same endpoints, no money.
+const sessions = new Map();
+const gw = createServer(async (req, res) => {
+  let body = ''; for await (const c of req) body += c;
+  const u = new URL(req.url, GW), send = (o) => res.end(JSON.stringify(o));
+  if (u.pathname.endsWith('/api.php')) { const f = new URLSearchParams(body); sessions.set(f.get('tran_id'), f); return send({ status: 'SUCCESS', GatewayPageURL: `${GW}/pay?t=${f.get('tran_id')}` }); }
+  if (u.pathname.endsWith('.php')) { const f = sessions.get(u.searchParams.get('val_id').slice(4)); return send(f && u.searchParams.get('val_id').startsWith('val-') ? { status: 'VALID', tran_id: f.get('tran_id'), amount: f.get('total_amount') + '.00', currency_type: 'BDT', bank_tran_id: 'BNK1', risk_level: '0' } : { status: 'INVALID_TRANSACTION' }); }
+  const t = u.searchParams.get('t');
+  res.setHeader('content-type', 'text/html');
+  res.end(`<form method=post action="${sessions.get(t)?.get('success_url')}"><input name=val_id value="val-${t}"><input name=tran_id value="${t}"><button>pay</button></form>`);
+}).listen(4332);
+
+const server = spawn(process.execPath, ['dist/server/entry.mjs'], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PORT: '4331', HOST: '127.0.0.1', DATABASE_URL: pg.url, SESSION_SECRET: 'test-session-secret', ADMIN_PASSWORD_HASH: 's:' + scryptSync('test-password', 's', 32).toString('hex'), SSLCZ_STORE_ID: 'x', SSLCZ_STORE_PASSWORD: 'x', SSLCZ_BASE_URL: GW } });
+for (let i = 0; i < 60; i++) { if (await fetch(SITE).then((r) => r.ok, () => false)) break; await new Promise((r) => setTimeout(r, 250)); }
+const browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
+const errors = [];
+const person = async (w = 390, h = 844) => {
+  const ctx = await browser.createBrowserContext(), p = await ctx.newPage();
+  await p.setViewport({ width: w, height: h, deviceScaleFactor: 2, isMobile: w < 700, hasTouch: w < 700 });
+  p.on('pageerror', (e) => errors.push(e.message));
+  p.setDefaultTimeout(15000);
+  return p;
+};
+const shot = async (p, name) => { if (shots) { await new Promise((r) => setTimeout(r, 350)); await p.screenshot({ path: `${shots}/${name}.png` }); } };
+const text = (p, t) => p.waitForFunction((t) => document.body.innerText.includes(t), {}, t);
+const press = async (p, t) => { const h = await p.waitForFunction((t) => [...document.querySelectorAll('button,a')].find((b) => b.offsetParent && !b.disabled && b.textContent.trim().includes(t)), {}, t); await h.evaluate((b) => b.click()); };
+const post = (path, body, headers = {}) => fetch(SITE + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: SITE, ...headers }, body: JSON.stringify(body) });
+const step = async (name, fn) => { const t = Date.now(); await fn(); console.log(`ok  ${name} (${Date.now() - t}ms)`); };
+const day = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
+const fill = async (p, name, phone) => { await p.waitForSelector('#name'); await p.locator('#name').fill(name); await p.locator('#phone').fill(phone); };
+const pick = async (p, h) => { await p.waitForFunction((h) => { const b = document.querySelector(`[data-hour="${h}"]`); return b && !b.disabled && !document.querySelector('astro-island[ssr]'); }, {}, h); await p.$eval(`[data-hour="${h}"]`, (b) => b.click()); };
+let code = 1;
+try {
+  const [admin, rakib, sumon] = await Promise.all([person(), person(), person()]);
+
+  await step('closed until the owner saves settings', async () => {
+    await rakib.goto(SITE + '/booking'); await text(rakib, 'বন্ধ আছে');
+    assert.equal((await post('/api/hold', { name: 'aa', phone: '01711111111', day, hours: [19] })).status, 403);
+  });
+  await step('strangers are kept out of the admin API', async () => {
+    assert.equal((await fetch(SITE + '/api/admin/overview')).status, 401);
+    assert.equal((await post('/api/admin/confirm', { id: 1 })).status, 401);
+    assert.equal((await post('/api/admin/login', { password: 'wrong' })).status, 401);
+    assert.equal((await post('/api/hold', {}, { origin: 'https://evil.example' })).status, 403);
+    assert.equal((await post('/api/hold', {}, { 'content-type': 'text/plain' })).status, 403);
+    assert.equal((await fetch(SITE + '/api/admin/overview', { headers: { cookie: 'mda_admin=9999999999999.abc' } })).status, 401);
+  });
+  await step('owner logs in and opens online booking', async () => {
+    await admin.goto(SITE + '/admin'); await shot(admin, 'admin-login');
+    await admin.waitForSelector('[name=password]'); await admin.locator('[name=password]').fill('test-password'); await press(admin, 'লগইন');
+    await text(admin, 'এখনো বন্ধ'); await press(admin, 'সেটিংসে যান');
+    const f = await admin.evaluateHandle(() => [...document.querySelectorAll('label')].find((l) => l.textContent.includes('বিকাশ নম্বর')).querySelector('input'));
+    await f.type('01XXX-TEST01'); await shot(admin, 'admin-settings'); await press(admin, 'সেটিংস সেভ করুন'); await text(admin, 'সেটিংস সেভ হয়েছে');
+  });
+  await step('customer: home -> slot -> details -> held with countdown', async () => {
+    await rakib.goto(SITE);
+    await rakib.waitForSelector(`[data-day="${day}"]`); await rakib.$eval(`[data-day="${day}"]`, (b) => b.click());
+    await rakib.waitForSelector(`a[href*="day=${day}&h=19"]`); await rakib.$eval(`a[href*="day=${day}&h=19"]`, (b) => b.click());
+    await rakib.waitForSelector('[data-hour="19"][aria-pressed=true]');
+    await pick(rakib, 20); await shot(rakib, 'booking');
+    await press(rakib, 'এগিয়ে যান'); await fill(rakib, 'রাকিব হাসান', '০১৭১১২২৩৩৪৪'); await shot(rakib, 'details');
+  });
+  await step('a rival with the same slot open loses politely and is told why', async () => {
+    await sumon.goto(`${SITE}/booking?day=${day}&h=20`); await pick(sumon, 21);
+    await press(sumon, 'এগিয়ে যান'); await fill(sumon, 'সুমন', '01811223344');
+    await press(rakib, 'স্লট ধরে রাখুন'); await text(rakib, 'রাখা আছে'); await shot(rakib, 'pay');
+    await press(sumon, 'স্লট ধরে রাখুন'); await text(sumon, 'নিয়ে নিয়েছে');
+    await sumon.waitForFunction(() => document.querySelector('[data-hour="20"]')?.disabled); await shot(sumon, 'taken');
+    assert.equal(await sumon.$eval('[data-hour="21"]', (b) => b.getAttribute('aria-pressed')), 'true');
+  });
+  await step('customer sends TrxID; staff approve; ticket appears by itself', async () => {
+    await rakib.type('.tick .field input', 'bka7h2k9qx'); await press(rakib, 'TrxID জমা দিন'); await text(rakib, 'মিলিয়ে দেখছি');
+    await press(admin, 'যাচাই'); await admin.reload(); await press(admin, 'যাচাই'); await text(admin, 'BKA7H2K9QX'); await shot(admin, 'admin-review');
+    await press(admin, 'টাকা পেয়েছি'); await text(admin, 'গ্রাহককে জানান'); await shot(admin, 'admin-tell');
+    await rakib.bringToFront(); await text(rakib, 'মাঠে দেখা হবে'); await shot(rakib, 'ticket');
+  });
+  await step('find a booking by phone and code', async () => {
+    const [b] = await sql`select code from bookings where phone = '01711223344'`;
+    await sumon.goto(SITE + '/find'); await sumon.type('[name=phone]', '01711223344'); await sumon.type('[name=code]', b.code.toLowerCase());
+    await press(sumon, 'বুকিং দেখুন'); await text(sumon, 'মাঠে দেখা হবে');
+    assert.equal((await post('/api/find', { phone: '01711223345', code: b.code })).status, 404);
+  });
+  await step('staff: schedule, collect balance, move, block', async () => {
+    await admin.bringToFront(); await admin.reload(); await admin.waitForSelector('.nav input');
+    await admin.$eval('.nav input', (i, d) => { i.value = d; i.dispatchEvent(new Event('input', { bubbles: true })); }, day);
+    await text(admin, 'রাকিব'); await shot(admin, 'admin-day');
+    await admin.$eval('[data-hour="19"]', (b) => b.click()); await press(admin, 'বুঝে পেয়েছি'); await text(admin, 'জমা হয়েছে');
+    await admin.$eval('[data-hour="19"]', (b) => b.click()); await shot(admin, 'admin-detail'); await press(admin, 'সময় বদলান');
+    await admin.waitForSelector('.chips button');
+    await admin.$$eval('.chips button', (l) => l.at(-2).click()); await admin.waitForSelector('.chips [aria-pressed=true]');
+    await admin.$$eval('.chips button', (l) => l.at(-1).click()); await admin.waitForSelector('dialog .btn:not(:disabled)'); await admin.$$eval('dialog .btn', (l) => l.at(-1).click());
+    await text(admin, 'সময় বদলানো হয়েছে');
+    assert.equal((await sql`select hour from slots`).length, 2);
+    assert.equal((await sql`select 1 from slots where hour in (19, 20)`).length, 0);
+    await admin.keyboard.press('Escape');
+    await admin.waitForFunction(() => !document.querySelector('[data-hour="7"]').disabled); await admin.$eval('[data-hour="7"]', (b) => b.click());
+    await press(admin, 'বন্ধ রাখুন'); await press(admin, 'সেভ করুন'); await admin.waitForSelector('.line.block');
+    for (const t of ['হিসাব', 'কুপন']) { await press(admin, t); await shot(admin, 'admin-' + (t === 'কুপন' ? 'coupons' : 'report')); }
+  });
+  await step('customer cancels in time; refund lands on the staff list', async () => {
+    await rakib.bringToFront(); await rakib.reload(); await rakib.waitForFunction(() => !document.querySelector('astro-island[ssr]'));
+    await press(rakib, 'বুকিং বাতিল করুন'); await text(rakib, 'ফেরত দেওয়া হবে'); await press(rakib, 'হ্যাঁ, বাতিল করুন'); await text(rakib, 'বাতিল হয়েছে'); await shot(rakib, 'cancelled');
+    assert.ok((await sql`select sum(amount)::int as n from payments where status = 'refund_due'`)[0].n > 500);
+  });
+  await step('automatic gateway: pay, return, confirmed, replay changes nothing, forgery refused', async () => {
+    await sumon.goto(`${SITE}/booking?day=${day}&h=23`); await sumon.waitForFunction(() => !document.querySelector('astro-island[ssr]'));
+    await press(sumon, 'এগিয়ে যান'); await fill(sumon, 'সুমন', '01811223344'); await press(sumon, 'স্লট ধরে রাখুন'); await press(sumon, 'অনলাইনে দিন');
+    await sumon.waitForFunction(() => location.port === '4332');
+    const t = new URL(sumon.url()).searchParams.get('t');
+    const send = (val) => fetch(SITE + '/api/pay/ipn', { method: 'POST', body: new URLSearchParams({ val_id: val, tran_id: t }) });
+    await send('forged'); assert.equal((await sql`select status from payments where id = ${t}`)[0].status, 'initiated');
+    await Promise.all([press(sumon, 'pay'), send('val-' + t), send('val-' + t)]);
+    await text(sumon, 'মাঠে দেখা হবে');
+    assert.deepEqual([...await sql`select status, paid from bookings where phone = '01811223344'`], [{ status: 'confirmed', paid: 500 }]);
+  });
+  await step('40 people hit the API for one slot at once: one gets it', async () => {
+    await sql`truncate attempts`;
+    const r = await Promise.all(Array.from({ length: 40 }, (_, i) => post('/api/hold', { name: 'দল ' + i, phone: '019' + (10000000 + i), day, hours: [12], plan: 'advance' }).then((r) => r.status)));
+    assert.equal(r.filter((s) => s === 200).length, 1); assert.equal(r.filter((s) => s === 409).length, 39);
+  });
+  assert.deepEqual(errors, []);
+  console.log('all journeys passed'); code = 0;
+} catch (e) { console.error(e); if (shots) for (const [i, p] of (await Promise.all((await browser.browserContexts()).map((c) => c.pages()))).flat().entries()) await p.screenshot({ path: `${shots}/fail-${i}.png` }).catch(() => {}); }
+await browser.close(); server.kill(); gw.close(); await sql.end(); pg.stop(); process.exit(code);

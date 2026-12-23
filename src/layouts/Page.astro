@@ -1,0 +1,55 @@
+---
+import '../styles/global.css';
+import type { Settings } from '../lib/settings';
+import { siteUrl } from '../lib/env';
+interface Props { title: string; description?: string; over?: boolean; bare?: boolean; private?: boolean; s?: Settings }
+const { title, description = 'মায়ের দোয়া এরিনা, ইনডোর ফুটবল টার্ফ। ফাঁকা স্লট দেখুন আর মোবাইল থেকেই বুক করুন।', over, bare, s } = Astro.props;
+const site = siteUrl(Astro.request);
+---
+<!doctype html>
+<html lang="bn">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#052019" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/anek-bn.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/sign.woff2" as="font" type="font/woff2" crossorigin />
+    {Astro.props.private ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={site + Astro.url.pathname} />}
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={site + '/og.jpg'} />
+    <meta property="og:locale" content="bn_BD" />
+    <slot name="head" />
+  </head>
+  <body>
+    {!bare && (
+      <header class:list={['head wrap', { over }]}>
+        <a class="plate" href="/">মায়ের দোয়া এরিনা</a>
+        <nav aria-label="প্রধান মেনু">
+          <a class="opt" href="/#price">দাম</a>
+          <a class="opt" href="/#faq">জিজ্ঞাসা</a>
+          <a href="/find">আমার বুকিং</a>
+          {s?.phone && <a class="opt num" href={'tel:' + s.phone}>{s.phone}</a>}
+        </nav>
+      </header>
+    )}
+    <main><slot /></main>
+    {!bare && (
+      <div class="band" aria-hidden="true"></div>
+      <footer class="foot wrap">
+        <div class="cols">
+          <div>
+            <a class="plate" href="/" style="display:inline-flex">মায়ের দোয়া এরিনা</a>
+            {s?.address && <p style="margin-top:14px">{s.address}</p>}
+            {s?.phone && <a class="num" href={'tel:' + s.phone}>{s.phone}</a>}
+          </div>
+          <nav aria-label="ফুটার"><a href="/booking">স্লট বুক করুন</a><a href="/find">আমার বুকিং খুঁজুন</a><a href="/#faq">সাধারণ জিজ্ঞাসা</a></nav>
+          <nav aria-label="নীতিমালা"><a href="/policy#terms">শর্তাবলী</a><a href="/policy#refund">রিফান্ড নীতি</a><a href="/policy#privacy">গোপনীয়তা নীতি</a></nav>
+        </div>
+      </footer>
+    )}
+  </body>
+</html>
