@@ -1,4 +1,7 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { scryptSync } from 'node:crypto';
+import * as A from '../src/lib/auth';
+import { checkSettings } from '../src/lib/check';
 import postgres from 'postgres';
 // @ts-ignore
 import { migrate, startPg } from '../scripts/pg.mjs';
@@ -201,4 +204,56 @@ test('website content: junk is dropped, built-in sections survive, booking stays
   expect(s.sections.map((x) => x.id).slice(0, 2)).toEqual(['faq', 'cabcd1']);
   expect(s.sections).toHaveLength(8);
   expect((await E.saveSettings(sql, { site: s }, false)).configured).toBe(false);
+});
+test('a server that freezes mid-booking cannot block everyone else', async () => {
+  const stuck = await sql.reserve();
+  try {
+    await stuck`begin`;
+    await stuck`select set_config('idle_in_transaction_session_timeout', '1s', true)`;
+    await stuck`select pg_advisory_xact_lock(862101)`;
+    const at = Date.now();
+    expect((await E.createHold(sql, input())).status).toBe('held');
+    expect(Date.now() - at).toBeLessThan(8000);
+  } finally { stuck.release(); }
+});
+test('limits hold when every attempt arrives at once', async () => {
+  const r = await Promise.all(Array.from({ length: 60 }, () => E.allow(sql, 'login:x', 8, 15)));
+  expect(r.filter(Boolean)).toHaveLength(8);
+  expect(await E.allow(sql, 'login:y', 8, 15)).toBe(true);
+});
+test('settings: money mistakes are refused, and two screens saved at once keep both changes', async () => {
+  const p = { morning: 1, afternoon: 1, evening: '১৮০০', late: 1 };
+  const good = { weekday: p, weekend: p, advance: 500, holdMinutes: 10, maxSlots: 4, daysAhead: 14, cancelHours: 0, bkash: '+880 1711-222333', acceptOnline: true };
+  expect(checkSettings(good, false)).toMatchObject({ bkash: '01711222333', nagad: '' });
+  const bad = (o: object, online = false) => { try { checkSettings({ ...good, ...o }, online); return 'ok'; } catch (e) { return (e as E.AppError).code; } };
+  expect([{ weekday: { ...p, late: '' } }, { weekend: { ...p, evening: 0 } }, { advance: '' }, { cancelHours: '' }, { bkash: '0171122233' }, { bkash: '' }].map((o) => bad(o))).toEqual(['bad_price', 'bad_price', 'bad_number', 'bad_number', 'bad_wallet', 'no_wallet']);
+  expect([bad({ bkash: '' }, true), bad({ bkash: '', acceptOnline: false })]).toEqual(['ok', 'ok']);
+  await Promise.all([E.updateSettings(sql, (s) => ({ ...s, advance: 777 })), E.updateSettings(sql, (s) => ({ ...s, site: { ...s.site, theme: 'rani' } }))]);
+  expect(await E.getSettings(sql)).toMatchObject({ advance: 777, site: { theme: 'rani' }, configured: true });
+});
+test('staff password: changing it works, needs the old one, and signs other devices out', async () => {
+  vi.stubEnv('SESSION_SECRET', 'a-long-enough-secret'); vi.stubEnv('ADMIN_PASSWORD_HASH', 's:' + scryptSync('first-password', 's', 32).toString('hex'));
+  await sql`delete from staff_password`;
+  const phone = (await A.logIn(sql, 'first-password'))!;
+  expect(await A.validSession(sql, phone)).toBe(true);
+  expect(await A.logIn(sql, 'nope')).toBeNull();
+  await fails(A.changePassword(sql, 'nope', 'second-password'), 'wrong_password');
+  await fails(A.changePassword(sql, 'first-password', 'short'), 'weak_password');
+  const here = await A.changePassword(sql, 'first-password', 'second-password');
+  expect([await A.validSession(sql, here), await A.validSession(sql, phone), await A.logIn(sql, 'first-password')]).toEqual([true, false, null]);
+  expect(await A.validSession(sql, here.replace(/^\d/, '9'))).toBe(false);
+  await sql`delete from staff_password`; vi.unstubAllEnvs();
+});
+test('accounts: kept advances count as income, and the spreadsheet is safe to open', async () => {
+  const b = await E.createHold(sql, input({ name: '=HYPERLINK("x")', phone: '01711222333' }));
+  await E.submitTrx(sql, b.token, 'bkash', 'ABC1234567'); await E.adminConfirm(sql, b.id);
+  expect(await E.adminReport(sql, day, day)).toMatchObject({ bookings: 1, collected: 500 });
+  await E.adminCancel(sql, b.id, false);
+  expect(await E.adminReport(sql, day, day)).toMatchObject({ bookings: 0, collected: 500 });
+  const csv = await E.adminExport(sql, day, day);
+  expect(csv.split('\r\n')).toHaveLength(2);
+  expect(csv).toContain(`"'=HYPERLINK(""x"")","=""01711222333""","cancelled"`);
+  const h = await E.adminHistory(sql, b.id);
+  expect(h.events.map((e) => e.action)).toEqual(['held', 'trx_submitted', 'confirmed', 'cancelled:admin']);
+  expect(h.payments).toHaveLength(1);
 });

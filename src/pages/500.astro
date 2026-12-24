@@ -1,0 +1,13 @@
+---
+// Shown when something broke, often the database, so this page must not need it.
+import Page from '../layouts/Page.astro';
+import '../styles/ticket.css';
+import { tr } from '../lib/time';
+const t = tr(Astro.locals.lang);
+Astro.response.headers.set('cache-control', 'no-store');
+---
+<Page title={t('একটু সমস্যা হয়েছে', 'Something went wrong')} private>
+  <div class="tick"><h1>{t('একটু সমস্যা হয়েছে', 'Something went wrong')}</h1>
+    <p>{t('কিছুক্ষণ পরে আবার চেষ্টা করুন। আগে করা বুকিং নিরাপদ আছে।', 'Please try again in a moment. Bookings already made are safe.')}</p>
+    <a class="btn" href="">{t('আবার চেষ্টা করুন', 'Try again')}</a></div>
+</Page>

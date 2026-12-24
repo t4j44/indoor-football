@@ -1,6 +1,6 @@
 import type { Sql, TransactionSql } from 'postgres';
 import { randomBytes, randomInt } from 'node:crypto';
-import { FIRST_HOUR, LAST_HOUR, addDays, arenaToday, cleanPhone, isDay, slotEnd, slotStart } from './time';
+import { FIRST_HOUR, LAST_HOUR, addDays, arenaToday, cleanPhone, fmt, isDay, slotEnd, slotStart } from './time';
 import { DEFAULTS, parseSettings, priceOf, type Settings } from './settings';
 
 export class AppError extends Error {
@@ -25,7 +25,8 @@ const newCode = () => 'MD-' + Array.from({ length: 6 }, () => ALPHA[randomInt(AL
  *  lock costs nothing and rules out deadlocks and check-then-write races altogether. */
 const exclusive = <T>(sql: Sql, fn: (tx: Tx) => Promise<T>) =>
   sql.begin(async (tx) => {
-    await tx`set local lock_timeout = '10s'`;
+    // If a server freezes or dies halfway, the database lets go by itself and the next booking carries on.
+    await tx`select set_config('lock_timeout', '8s', true), set_config('statement_timeout', '10s', true), set_config('idle_in_transaction_session_timeout', '10s', true)`;
     await tx`select pg_advisory_xact_lock(862101)`;
     return fn(tx);
   }) as Promise<T>;
@@ -44,6 +45,10 @@ export async function saveSettings(sql: Sql, input: unknown, configured = true) 
     on conflict (id) do update set data = excluded.data, updated_at = now()`;
   return s;
 }
+
+/** Changes settings on top of what is stored now, so two people saving different screens cannot undo each other. */
+export const updateSettings = (sql: Sql, change: (now: Settings) => Settings) =>
+  exclusive(sql, async (tx) => { const s = change(await getSettings(tx)); return saveSettings(tx as unknown as Sql, s, s.configured); });
 
 /** f free, h being paid for, b booked, p past, x closed. One letter per hour from 06:00. */
 export async function availability(sql: Q, s: Settings, from = arenaToday(), count = s.daysAhead, now = Date.now()) {
@@ -230,6 +235,10 @@ async function cancelIn(tx: Tx, b: Booking, actor: string, reason: string, refun
   await tx`update bookings set status = 'cancelled', cancel_reason = ${reason} where id = ${b.id}`;
   await log(tx, b.id, actor, 'cancelled:' + reason);
 }
+/** Online payments that were started but never confirmed to us. */
+export const openAttempts = async (sql: Q, token: string) =>
+  (await sql`select p.id from payments p join bookings b on b.id = p.booking_id
+    where b.token = ${token} and p.status = 'initiated' and p.created_at > now() - interval '3 days' order by p.created_at desc limit 5`).map((r) => r.id as string);
 export const canRefund = (b: Booking, s: Settings) => slotStart(b.day, Math.min(...b.hours)) - Date.now() >= s.cancelHours * 3600_000;
 
 export const customerCancel = (sql: Sql, token: string) =>
@@ -263,6 +272,7 @@ export async function publicBooking(sql: Q, token: string) {
     msLeft: b.status === 'held' ? Math.max(0, b.hold_expires_at!.getTime() - Date.now()) : 0,
     reason: b.cancel_reason, refundable: canRefund(b, s), started: slotStart(b.day, Math.min(...b.hours)) <= Date.now(),
     ended: slotEnd(b.day, Math.max(...b.hours)) <= Date.now(), reviewed: !!rev,
+    unsettled: b.status !== 'confirmed' && b.status !== 'review' && (await openAttempts(sql, token)).length > 0,
     payment: pay ? { method: pay.method, trx: pay.trx_id, status: pay.status } : null,
   };
 }
@@ -398,11 +408,39 @@ export async function adminWeek(sql: Sql, from: string) {
 export async function adminReport(sql: Sql, from: string, to: string) {
   const [[t], byHour] = await Promise.all([
     sql`select count(*)::int as bookings, coalesce(sum(cardinality(hours)),0)::int as hours, coalesce(sum(total),0)::int as billed,
-      coalesce(sum(paid),0)::int as collected from bookings where kind = 'booking' and status = 'confirmed' and day between ${from} and ${to}`,
+      -- Counts every payment kept, including advances kept after a late cancellation.
+      (select coalesce(sum(p.amount),0)::int from payments p join bookings x on x.id = p.booking_id where p.status = 'verified' and x.day between ${from} and ${to}) as collected
+      from bookings where kind = 'booking' and status = 'confirmed' and day between ${from} and ${to}`,
     sql`select h as hour, count(*)::int as n from bookings, unnest(hours) h
       where kind = 'booking' and status = 'confirmed' and day between ${from} and ${to} group by h order by h`,
   ]);
   return { ...t, byHour };
+}
+/** Who did what to a booking, and every payment on it. */
+export async function adminHistory(sql: Sql, id: unknown) {
+  const b = await byId(sql, id);
+  const [events, payments] = await Promise.all([
+    sql`select actor, action, at from events where booking_id = ${b.id} order by id`,
+    sql`select method, trx_id, amount, status, created_at from payments where booking_id = ${b.id} and status <> 'initiated' order by created_at`,
+  ]);
+  return { events, payments };
+}
+const cell = (v: unknown) => {
+  const s = String(v ?? '');
+  // A name that starts like a formula must stay text when the file is opened in Excel.
+  return '"' + (/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""') + '"';
+};
+/** A spreadsheet of bookings: for accounts, and as the owner's own copy. */
+export async function adminExport(sql: Sql, from: string, to: string) {
+  const rows = await sql`select b.*, (select string_agg(p.method || coalesce(' ' || p.trx_id, '') || ' ' || p.amount || ' ' || p.status, '; ' order by p.created_at)
+      from payments p where p.booking_id = b.id and p.status <> 'initiated') as payments
+    from bookings b where kind = 'booking' and status in ('review', 'confirmed', 'cancelled') and day between ${from} and ${to} order by day, hours[1]`;
+  const head = ['Code', 'Date', 'Time', 'Name', 'Phone', 'Status', 'Source', 'Total', 'Discount', 'Coupon', 'Paid', 'Due', 'Payments', 'Note', 'Booked at'];
+  const { hoursLabel } = fmt('en');
+  return '\ufeff' + [head.map(cell), ...rows.map((b) => [
+    ...[b.code, b.day, hoursLabel(b.hours), b.name].map(cell), '"=""' + String(b.phone).replace(/\D/g, '') + '""' + '"',
+    ...[b.status, b.source, b.total, b.discount, b.coupon, b.paid, b.status === 'confirmed' ? b.total - b.paid : 0, b.payments, b.note, new Date(b.created_at.getTime() + 6 * 3600_000).toISOString().slice(0, 16).replace('T', ' ')].map(cell),
+  ])].map((r) => r.join(',')).join('\r\n');
 }
 export const adminSearch = (sql: Sql, q: string) => {
   const like = '%' + q.trim().replace(/[%_\\]/g, '\\$&') + '%';
@@ -412,9 +450,13 @@ export const adminSearch = (sql: Sql, q: string) => {
 
 /** True when under the limit; counts this attempt. */
 export async function allow(sql: Sql, key: string, max: number, minutes: number) {
-  const [{ n }] = await sql`select count(*)::int as n from attempts where key = ${key} and at > now() - ${minutes} * interval '1 minute'`;
-  if (n >= max) return false;
-  await sql`insert into attempts (key) values (${key})`;
-  if (Math.random() < 0.02) await sql`delete from attempts where at < now() - interval '1 day'`;
-  return true;
+  // Counted one at a time per key, so sending many requests at once does not get around the limit.
+  return sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(862102, hashtext(${key}))`;
+    await tx`delete from attempts where at < now() - interval '1 day'`;
+    const [{ n }] = await tx`select count(*)::int as n from attempts where key = ${key} and at > now() - ${minutes} * interval '1 minute'`;
+    if (n >= max) return false;
+    await tx`insert into attempts (key) values (${key})`;
+    return true;
+  }) as Promise<boolean>;
 }

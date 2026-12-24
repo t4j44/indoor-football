@@ -4,6 +4,7 @@ import type { Overview } from '../lib/engine';
 import type { Settings } from '../lib/settings';
 import { BANDS, addDays, arenaToday, isDay, toAscii } from '../lib/time';
 import { Board, Legend } from './Board';
+import { Launch, Password } from './admin/Launch';
 import SiteEditor from './admin/SiteEditor';
 import { Field, Icon, NAMES, STATUS, Sheet, WEEK, api, confirmText, f, lang, switchLang, t, wa, type Act } from './admin/ui';
 
@@ -63,9 +64,14 @@ export default function Admin() {
   useEffect(() => { load(); return poll(() => load(), 10000); }, []);
   const show = (d: string) => { if (!isDay(d)) return; want.current = d; setDay(d); setOpen(null); load(d); };
   /** Runs an action, then always reloads so the screen can never drift from the database. */
+  const busy = useRef(false);
   const act = async (name: string, data: object, ok: string) => {
+    // A second tap while the first is still travelling does nothing.
+    if (busy.current) return null;
+    busy.current = true; document.documentElement.classList.add('busy');
     try { const r = await api('/api/admin/' + name, data); await load(); say(ok); return r; }
     catch (e) { say((e as Error).message); if ((e as ApiError).code === 'login') setAuth('no'); else await load(); return null; }
+    finally { busy.current = false; document.documentElement.classList.remove('busy'); }
   };
 
   if (auth === 'no') return <Login done={() => load()} />;
@@ -90,7 +96,9 @@ export default function Admin() {
       {tab === 'report' && <Report say={say} />}
       {tab === 'coupons' && <Coupons act={act} />}
       {tab === 'site' && <SiteEditor site={o.settings.site} act={act} say={say} dirty={dirty} setDirty={setDirty} />}
+      {tab === 'settings' && <Launch go={go} say={say} seen={o.settings} />}
       {tab === 'settings' && <SettingsView s={o.settings} act={act} setDirty={setDirty} />}
+      {tab === 'settings' && <Password act={act} />}
 
       {open && <Detail b={open} act={act} close={() => setOpen(null)} sent={setSent} />}
       {sent && (
@@ -206,6 +214,7 @@ function Detail({ b, act, close, sent }: { b: any; act: Act; close: () => void; 
         {b.status === 'confirmed' && due > 0 && <button class="btn" onClick={async () => { if (await act('collect', { id: b.id, amount: due }, t('টাকা জমা হয়েছে', 'Payment recorded'))) close(); }}>{t(`${taka(due)} বুঝে পেয়েছি`, `Received ${taka(due)}`)}</button>}
         {b.kind !== 'block' && <div class="two"><a class="btn plain sm" href={'tel:' + b.phone}>{t('কল করুন', 'Call')}</a>{b.status === 'confirmed' ? <button class="btn plain sm" onClick={() => { close(); sent(b); }}>{t('হোয়াটসঅ্যাপ', 'WhatsApp')}</button> : <a class="btn plain sm" href={wa(b.phone, `মায়ের দোয়া এরিনা, বুকিং ${b.code}\n`)} target="_blank" rel="noopener">{t('হোয়াটসঅ্যাপ', 'WhatsApp')}</a>}</div>}
         {active && <div class="two">{<button class="btn plain sm" onClick={() => setMode('move')}>{t('সময় বদলান', 'Change time')}</button>}<button class="btn bad sm" onClick={() => setMode('cancel')}>{b.kind === 'block' ? t('খুলে দিন', 'Open up') : t('বাতিল', 'Cancel')}</button></div>}
+      <History id={b.id} />
       </>}
       {mode === 'cancel' && (b.kind === 'block' || (b.paid === 0 && b.status !== 'review')
         ? <button class="btn bad" onClick={async () => { if (await act('cancel', { id: b.id }, t('স্লট খুলে দেওয়া হয়েছে', 'Slot opened'))) close(); }}>{t('হ্যাঁ, স্লট খুলে দিন', 'Yes, open the slot')}</button>
@@ -217,6 +226,25 @@ function Detail({ b, act, close, sent }: { b: any; act: Act; close: () => void; 
         <button class="btn" disabled={pick.length !== b.hours.length} onClick={async () => { const r = await act('move', { id: b.id, day: d, hours: pick }, t('সময় বদলানো হয়েছে', 'Time changed')); if (r) { close(); if (r.kind !== 'block' && r.status === 'confirmed') sent(r); } }}>{t('সময় বদলান', 'Change time')}</button>
       </>}
     </Sheet>
+  );
+}
+
+const DID: Record<string, string> = {
+  held: t('স্লট রেখেছেন', 'held the slot'), confirmed: t('বুকিং নিশ্চিত', 'confirmed'), trx_submitted: t('TrxID দিয়েছেন', 'sent a TrxID'), late_payment: t('দেরিতে পেমেন্ট', 'paid too late'), refund_due: t('রিফান্ড পাওনা', 'refund owed'),
+  expired: t('সময় শেষ', 'ran out of time'), created: t('বুকিং দিয়েছেন', 'added the booking'), cancelled: t('বাতিল', 'cancelled'), collected: t('টাকা নিয়েছেন', 'collected'), refunded: t('ফেরত দিয়েছেন', 'refunded'), moved: t('সময় বদলেছেন, আগে ছিল', 'moved it from'),
+};
+const WHO: Record<string, string> = { customer: t('গ্রাহক', 'Customer'), admin: t('স্টাফ', 'Staff'), gateway: t('অনলাইন পেমেন্ট', 'Online payment'), system: t('নিজে থেকে', 'Automatic') };
+const did = (action: string) => {
+  const [a, x = ''] = action.split(':'), [d, h = ''] = x.split('/');
+  return DID[a] + (a === 'collected' || a === 'refunded' ? ' ' + taka(+x) : a === 'moved' ? ` ${dayLabel(d)}, ${hoursLabel(h.split('+').map(Number))}` : '');
+};
+function History({ id }: { id: string }) {
+  const [r, setR] = useState<any>(null);
+  return (
+    <details class="hist" onToggle={(e) => { if (e.currentTarget.open && !r) api('/api/admin/history?id=' + id).then(setR).catch(() => {}); }}>
+      <summary>{t('কে কী করেছেন', 'History')}</summary>
+      {r && <ul>{r.payments.map((p: any) => <li key={p.created_at}><b>{NAMES[p.method]} {taka(p.amount)}</b> {p.trx_id}</li>)}{r.events.map((e: any) => <li key={e.at}>{WHO[e.actor] ?? e.actor}: {did(e.action)}<small class="soft">{dhakaTime(e.at)}</small></li>)}</ul>}
+    </details>
   );
 }
 
@@ -258,6 +286,7 @@ function Report({ say }: { say: (t: string) => void }) {
     <section class="stack">
       <div class="two"><Field label={t('থেকে', 'From')} type="date" value={from} onInput={(e) => setFrom(e.currentTarget.value)} /><Field label={t('পর্যন্ত', 'To')} type="date" value={to} onInput={(e) => setTo(e.currentTarget.value)} /></div>
       {r && <>
+        <a class="btn plain sm add" href={`/api/admin/export?from=${from}&to=${to}`} download>{t('Excel-এ নামান', 'Download for Excel')}</a>
         <dl class="panel sums num"><div><dt>{t('বুকিং', 'Bookings')}</dt><dd>{num(r.bookings)}{t('টি', '')}</dd></div><div><dt>{t('খেলার সময়', 'Hours played')}</dt><dd>{num(r.hours)} {t('ঘণ্টা', 'hours')}</dd></div><div><dt>{t('মোট বিল', 'Billed')}</dt><dd>{taka(r.billed)}</dd></div><div><dt>{t('হাতে এসেছে', 'Received')}</dt><dd>{taka(r.collected)}</dd></div></dl>
         {r.byHour.length > 0 && <div class="panel"><h3>{t('কোন সময়ে চাহিদা বেশি', 'Busiest times')}</h3><ul class="bars">{r.byHour.map((x: any) => <li key={x.hour}><span>{hourRange(x.hour)}</span><i style={{ width: (x.n / max) * 100 + '%' }} /><b class="num">{num(x.n)}</b></li>)}</ul></div>}
       </>}
@@ -287,15 +316,13 @@ function Coupons({ act }: { act: Act }) {
 
 function SettingsView({ s, act, setDirty }: { s: Settings; act: Act; setDirty: (d: boolean) => void }) {
   const [v, setV] = useState<any>(s);
-  const [msg, setMsg] = useState('');
   useEffect(() => { if (v !== s) setDirty(true); }, [v]);
   const set = (k: string) => (e: any) => setV({ ...v, [k]: e.currentTarget.value });
   const price = (w: 'weekday' | 'weekend', b: string) => (e: any) => setV({ ...v, [w]: { ...v[w], [b]: toAscii(e.currentTarget.value) } });
   const hour = (h: number) => <option key={h} value={h}>{hourShort(h)}{h === 30 ? t(' (সারারাত)', ' (all night)') : ''}</option>;
   return (
     <form class="stack" onSubmit={async (e) => {
-      e.preventDefault(); setMsg('');
-      if (v.acceptOnline && !v.bkash && !v.nagad) return setMsg(t('টাকা নেওয়ার জন্য অন্তত একটি বিকাশ বা নগদ নম্বর দিন।', 'Add at least one bKash or Nagad number to take payment.'));
+      e.preventDefault();
       const n = (x: any) => toAscii(String(x));
       if (await act('settings', { ...v, ...Object.fromEntries(['advance', 'holdMinutes', 'maxSlots', 'daysAhead', 'cancelHours'].map((k) => [k, n(v[k])])) }, t('সেটিংস সেভ হয়েছে', 'Settings saved'))) setDirty(false);
     }}>
@@ -314,7 +341,6 @@ function SettingsView({ s, act, setDirty }: { s: Settings; act: Act; setDirty: (
           <label class="field"><span>{t('বন্ধ হয়', 'Closes')}</span><select value={v.openTo} onChange={(e) => setV({ ...v, openTo: +e.currentTarget.value })}>{Array.from({ length: 24 }, (_, i) => hour(i + 7))}</select></label></div>
         <div class="two"><Field label={t('স্লট ধরে রাখা (মিনিট)', 'Hold a slot for (minutes)')} inputMode="numeric" value={v.holdMinutes} onInput={set('holdMinutes')} /><Field label={t('একবারে সর্বোচ্চ স্লট', 'Most slots at once')} inputMode="numeric" value={v.maxSlots} onInput={set('maxSlots')} /></div>
         <div class="two"><Field label={t('কত দিন আগে পর্যন্ত', 'Days bookable ahead')} inputMode="numeric" value={v.daysAhead} onInput={set('daysAhead')} /><Field label={t('রিফান্ডের সীমা (ঘণ্টা)', 'Refund limit (hours)')} inputMode="numeric" value={v.cancelHours} onInput={set('cancelHours')} /></div></div>
-      {msg && <p class="err" role="alert">{msg}</p>}
       <button class="btn">{t('সেটিংস সেভ করুন', 'Save settings')}</button>
     </form>
   );

@@ -1,0 +1,14 @@
+---
+import Page from '../layouts/Page.astro';
+import '../styles/ticket.css';
+import { shell } from '../lib/pages';
+import { tr } from '../lib/time';
+const t = tr(Astro.locals.lang), home = t('', '/en');
+const s = await shell().then((x) => x.s, () => undefined);
+Astro.response.headers.set('cache-control', 'no-store');
+---
+<Page title={t('পাতাটি নেই', 'Page not found')} private s={s}>
+  <div class="tick"><h1>{t('পাতাটি খুঁজে পাওয়া যায়নি', 'We can’t find that page')}</h1>
+    <p>{t('লিংকটি ভুল বা পুরোনো হতে পারে।', 'The link may be wrong or out of date.')}</p>
+    <a class="btn" href={home + '/booking'}>{t('ফাঁকা স্লট দেখুন', 'See open slots')}</a><a href={home + '/find'}>{t('আমার বুকিং খুঁজুন', 'Find my booking')}</a></div>
+</Page>

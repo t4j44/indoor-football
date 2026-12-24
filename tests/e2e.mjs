@@ -17,18 +17,19 @@ await sql`drop schema public cascade`; await sql`create schema public`;
 await migrate(pg.url);
 
 // Stand-in for SSLCommerz: same endpoints, no money.
-const sessions = new Map();
+const sessions = new Map(), paidLate = new Set();
 const gw = createServer(async (req, res) => {
   let body = ''; for await (const c of req) body += c;
   const u = new URL(req.url, GW), send = (o) => res.end(JSON.stringify(o));
   if (u.pathname.endsWith('/api.php')) { const f = new URLSearchParams(body); sessions.set(f.get('tran_id'), f); return send({ status: 'SUCCESS', GatewayPageURL: `${GW}/pay?t=${f.get('tran_id')}` }); }
+  if (u.pathname.endsWith('/merchantTransIDvalidationAPI.php')) { const t = u.searchParams.get('tran_id'); return send({ APIConnect: 'DONE', element: paidLate.has(t) ? [{ val_id: 'val-' + t, status: 'VALID', tran_id: t }] : [] }); }
   if (u.pathname.endsWith('.php')) { const f = sessions.get(u.searchParams.get('val_id').slice(4)); return send(f && u.searchParams.get('val_id').startsWith('val-') ? { status: 'VALID', tran_id: f.get('tran_id'), amount: f.get('total_amount') + '.00', currency_type: 'BDT', bank_tran_id: 'BNK1', risk_level: '0' } : { status: 'INVALID_TRANSACTION' }); }
   const t = u.searchParams.get('t');
   res.setHeader('content-type', 'text/html');
   res.end(`<form method=post action="${sessions.get(t)?.get('success_url')}"><input name=val_id value="val-${t}"><input name=tran_id value="${t}"><button>pay</button></form>`);
 }).listen(4332);
 
-const server = spawn(process.execPath, ['dist/server/entry.mjs'], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PORT: '4331', HOST: '127.0.0.1', DATABASE_URL: pg.url, SESSION_SECRET: 'test-session-secret', ADMIN_PASSWORD_HASH: 's:' + scryptSync('test-password', 's', 32).toString('hex'), SSLCZ_STORE_ID: 'x', SSLCZ_STORE_PASSWORD: 'x', SSLCZ_BASE_URL: GW } });
+const server = spawn(process.execPath, ['dist/server/entry.mjs'], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PORT: '4331', HOST: '127.0.0.1', DATABASE_URL: pg.url, TRUST_PROXY: '1', SESSION_SECRET: 'test-session-secret', ADMIN_PASSWORD_HASH: 's:' + scryptSync('test-password', 's', 32).toString('hex'), SSLCZ_STORE_ID: 'x', SSLCZ_STORE_PASSWORD: 'x', SSLCZ_BASE_URL: GW } });
 for (let i = 0; i < 60; i++) { if (await fetch(SITE).then((r) => r.ok, () => false)) break; await new Promise((r) => setTimeout(r, 250)); }
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true });
 const errors = [];
@@ -36,6 +37,7 @@ const person = async (w = 390, h = 844) => {
   const ctx = await browser.createBrowserContext(), p = await ctx.newPage();
   await p.setViewport({ width: w, height: h, deviceScaleFactor: 2, isMobile: w < 700, hasTouch: w < 700 });
   p.on('pageerror', (e) => errors.push(e.message));
+  p.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) errors.push(m.text()); });
   p.setDefaultTimeout(15000);
   return p;
 };
@@ -68,7 +70,7 @@ try {
     await admin.waitForSelector('[name=password]'); await admin.locator('[name=password]').fill('test-password'); await press(admin, 'লগইন');
     await text(admin, 'এখনো বন্ধ'); await press(admin, 'সেটিংসে যান');
     const f = await admin.evaluateHandle(() => [...document.querySelectorAll('label')].find((l) => l.textContent.includes('বিকাশ নম্বর')).querySelector('input'));
-    await f.type('01XXX-TEST01'); await shot(admin, 'admin-settings'); await press(admin, 'সেটিংস সেভ করুন'); await text(admin, 'সেটিংস সেভ হয়েছে');
+    await f.type('01700000000'); await shot(admin, 'admin-settings'); await press(admin, 'সেটিংস সেভ করুন'); await text(admin, 'সেটিংস সেভ হয়েছে');
   });
   await step('customer: home -> slot -> details -> held with countdown', async () => {
     await rakib.goto(SITE);
@@ -162,7 +164,7 @@ try {
     for (const x of ['id="price"', 'স্লট বুক করতে কত সময় লাগে']) assert.ok(!html.includes(x), x);
     assert.ok(en.includes('Let us play') && en.includes('পার্কিং'));
     assert.ok(html.indexOf('টুর্নামেন্ট') < html.indexOf('তিন ধাপে মাঠ'), 'the new section moved to the top');
-    assert.equal((await sql`select data from settings`)[0].data.bkash, '01XXX-TEST01');
+    assert.equal((await sql`select data from settings`)[0].data.bkash, '01700000000');
     await press(admin, 'ছবি'); const file = await admin.waitForSelector('input[type=file]'); await file.uploadFile('public/arena-d.webp'); await admin.waitForSelector('.thumbs img');
     const [img] = await sql`select id, octet_length(large) as l, octet_length(small) as s from images`; assert.ok(img.s < img.l && img.s < 120000);
     assert.ok((await (await fetch(SITE)).text()).includes(`/img/${img.id}-s`));
@@ -189,10 +191,49 @@ try {
     const p = await person(360, 740);
     for (const u of ['/', '/en', '/booking', '/en/booking', '/find', '/en/policy']) { await p.goto(SITE + u); const w = await p.evaluate(() => document.documentElement.scrollWidth); assert.ok(w <= 360, `${u} is ${w}px wide`); }
   });
+  await step('online payment whose confirmation never arrived is found again', async () => {
+    const p = await person();
+    await p.goto(`${SITE}/booking#day=${day}&h=9`); await p.waitForFunction(() => !document.querySelector('astro-island[ssr]')); await press(p, 'এগিয়ে যান');
+    await fill(p, 'জাহিদ', '01611223344'); await press(p, 'স্লট ধরে রাখুন'); await text(p, 'রাখা আছে'); const ticket = p.url(); await press(p, 'অনলাইনে দিন');
+    await p.waitForFunction(() => location.port === '4332'); const t = new URL(p.url()).searchParams.get('t');
+    await p.goto(ticket); await text(p, 'মিলিয়ে দেখুন'); assert.equal((await sql`select status from payments where id = ${t}`)[0].status, 'initiated');
+    paidLate.add(t); await press(p, 'মিলিয়ে দেখুন'); await text(p, 'মাঠে দেখা হবে');
+    assert.deepEqual([...await sql`select status, paid from bookings where phone = '01611223344'`], [{ status: 'confirmed', paid: 500 }]); await p.browserContext().close();
+  });
+  await step('wrong addresses, search engines, icons and the uptime check', async () => {
+    const get = async (u) => { const r = await fetch(SITE + u); return [r.status, await r.text(), r.headers]; };
+    const [a, bn] = await get('/nope'), [b, en] = await get('/en/nope'); assert.deepEqual([a, b], [404, 404]); assert.ok(bn.includes('খুঁজে পাওয়া যায়নি') && en.includes('find that page') && en.includes('/en/booking'));
+    assert.match((await get('/robots.txt'))[1], /Disallow: \/admin[\s\S]*sitemap\.xml/); assert.equal((await get('/sitemap.xml'))[1].match(/<url>/g).length, 8);
+    const [, home, sent] = await get('/'); assert.match(sent.get('content-security-policy'), /script-src 'self'[^;]*'sha256-/); assert.doesNotMatch(sent.get('content-security-policy'), /script-src[^;]*unsafe/); assert.equal(JSON.parse(home.match(/ld\+json">(.*?)<\/script>/)[1])['@type'], 'SportsActivityLocation');
+    for (const u of ['/icon-180.png', '/icon-512.png', '/site.webmanifest', '/admin.webmanifest', '/api/health']) assert.equal((await get(u))[0], 200, u);
+    for (const u of ['/api/admin/export?from=2026-01-01&to=2027-01-01', '/api/admin/history?id=1', '/api/admin/launch']) assert.equal((await get(u))[0], 401, u);
+  });
+  await step('owner: launch list, unsafe settings refused, history, spreadsheet, new password', async () => {
+    const p = await person(); await p.goto(SITE + '/admin'); await p.waitForSelector('[name=password]'); await p.locator('[name=password]').fill('test-password'); await press(p, 'লগইন');
+    await press(p, 'সেটিংস'); await text(p, 'চালুর আগে যা বাকি'); await text(p, 'পরীক্ষামূলক অবস্থায়'); await shot(p, 'admin-launch');
+    const price = '.adm td input'; const old = await p.$eval(price, (i) => i.value);
+    await p.click(price, { count: 3 }); await p.keyboard.press('Backspace'); await press(p, 'সেটিংস সেভ করুন'); await text(p, 'প্রতিটি সময়ের দাম লিখুন'); await p.locator(price).fill(old); await press(p, 'সেটিংস সেভ করুন'); await text(p, 'সেটিংস সেভ হয়েছে');
+    const csv = await p.evaluate((d) => fetch(`/api/admin/export?from=${d}&to=${d}`).then((r) => r.text()), day); assert.ok(csv.includes('জাহিদ') && csv.includes('""01611223344""'));
+    await press(p, 'সময়সূচি'); await p.waitForSelector('.nav input'); await p.$eval('.nav input', (i, d) => { i.value = d; i.dispatchEvent(new Event('input', { bubbles: true })); }, day);
+    await text(p, 'জাহিদ'); await p.$eval('[data-hour="9"]', (b) => b.click()); await p.waitForSelector('.hist summary'); await p.$eval('.hist summary', (s) => s.click()); await text(p, 'অনলাইন পেমেন্ট: বুকিং নিশ্চিত'); await shot(p, 'admin-history'); await p.keyboard.press('Escape');
+    await press(p, 'সেটিংস'); await p.waitForSelector('[name=old]'); await p.type('[name=old]', 'test-password'); await p.type('[name=next]', 'much-better-password'); await p.type('[name=again]', 'much-better-password'); await p.$eval('[name=again]', (i) => i.form.requestSubmit()); await text(p, 'পাসওয়ার্ড বদলেছে');
+    assert.equal((await post('/api/admin/login', { password: 'test-password' })).status, 401); assert.equal(await p.evaluate(() => fetch('/api/admin/overview').then((r) => r.status)), 200); assert.equal(await admin.evaluate(() => fetch('/api/admin/overview').then((r) => r.status)), 401);
+  });
+  await step('60 password guesses at once get no more than 8 tries', async () => {
+    const r = await Promise.all(Array.from({ length: 60 }, () => post('/api/admin/login', { password: 'guess' }, { 'x-forwarded-for': '9.9.9.9' }).then((r) => r.status)));
+    assert.equal(r.filter((s) => s === 401).length, 8); assert.equal(r.filter((s) => s === 429).length, 52);
+  });
   await step('40 people hit the API for one slot at once: one gets it', async () => {
     await sql`truncate attempts`;
-    const r = await Promise.all(Array.from({ length: 40 }, (_, i) => post('/api/hold', { name: 'দল ' + i, phone: '019' + (10000000 + i), day, hours: [12], plan: 'advance' }).then((r) => r.status)));
+    const r = await Promise.all(Array.from({ length: 40 }, (_, i) => post('/api/hold', { name: 'দল ' + i, phone: '019' + (10000000 + i), day, hours: [12], plan: 'advance' }, { 'x-forwarded-for': '10.0.0.' + i }).then((r) => r.status)));
     assert.equal(r.filter((s) => s === 200).length, 1); assert.equal(r.filter((s) => s === 409).length, 39);
+  });
+  await step('database down: friendly page and an alarm, then recovery by itself', async () => {
+    pg.stop(); await new Promise((r) => setTimeout(r, 5200));
+    const home = await fetch(SITE + '/en'), health = await fetch(SITE + '/api/health'); assert.deepEqual([home.status, health.status, (await fetch(SITE + '/api/admin/overview', { headers: { cookie: 'mda_admin=9999999999999.x' } })).status], [500, 503, 503]); assert.match(await home.text(), /Something went wrong/);
+    await startPg('.localdb/e2e', 5442, '-c fsync=off');
+    for (let i = 0; i < 40 && !(await fetch(SITE + '/api/health')).ok; i++) await new Promise((r) => setTimeout(r, 250));
+    assert.equal((await fetch(SITE)).status, 200);
   });
   assert.deepEqual(errors, []);
   console.log('all journeys passed'); code = 0;

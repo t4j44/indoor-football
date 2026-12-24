@@ -23,7 +23,12 @@ export default function Ticket({ lang, token, first, ways, whatsapp, phone, addr
 
   const take = (n: PublicBooking) => { setB(n); setEnd(Date.now() + n.msLeft); };
   const refresh = () => api('/api/b/' + token).then(take).catch(() => {});
-  useEffect(() => { setEnd(Date.now() + first.msLeft); return poll(refresh, 8000); }, []);
+  useEffect(() => {
+    setEnd(Date.now() + first.msLeft);
+    // Back from the bank without a confirmation: ask the gateway once, quietly.
+    if (first.unsettled) api('/api/b/' + token, { action: 'recheck' }, lang).then(take).catch(() => {});
+    return poll(refresh, 8000);
+  }, []);
   useEffect(() => {
     if (b.status !== 'held' || !end) return;
     const tick = () => { const ms = end - Date.now(); setLeft(Math.max(0, ms)); if (ms <= 0) { clearInterval(id); refresh(); } };
@@ -118,6 +123,8 @@ export default function Ticket({ lang, token, first, ways, whatsapp, phone, addr
               <button class="btn wide" disabled={!!busy || trx.trim().length < 8}>{busy === 'trx' ? t('জমা হচ্ছে…', 'Submitting…') : t('TrxID জমা দিন', 'Submit TrxID')}</button>
             </form>
           )}
+          {b.unsettled && <button class="btn plain wide" disabled={!!busy} onClick={async () => { await act('recheck'); setNote(t('ব্যাংকের সঙ্গে মিলিয়ে দেখা হয়েছে', 'Checked with the bank')); setTimeout(() => setNote(''), 3000); }}>{busy === 'recheck' ? t('মিলিয়ে দেখছি…', 'Checking…') : t('অনলাইনে টাকা দিয়েছি, মিলিয়ে দেখুন', 'I paid online, check again')}</button>}
+          {!manual.length && msg && <p class="err" role="alert">{msg}</p>}
           {b.status === 'expired' && <a class="btn plain wide" href={home + '/booking'}>{t('আবার স্লট বাছুন', 'Choose a slot again')}</a>}
         </section>
       )}

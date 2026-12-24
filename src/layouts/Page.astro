@@ -5,7 +5,7 @@ import { say, themeOf } from '../lib/site';
 import { tr } from '../lib/time';
 import { siteUrl } from '../lib/env';
 interface Props { title: string; description?: string; over?: boolean; bare?: boolean; private?: boolean; s?: Settings }
-const { lang, path } = Astro.locals;
+const { lang = 'bn', path = '/' } = Astro.locals;
 const t = tr(lang), to = (p: string) => (lang === 'en' ? '/en' + (p === '/' ? '' : p) : p);
 const NAME = t('মায়ের দোয়া এরিনা', 'Mayer Dua Arena');
 const { title, description = t('মায়ের দোয়া এরিনা, ইনডোর ফুটবল টার্ফ। ফাঁকা স্লট দেখুন আর মোবাইল থেকেই বুক করুন।', 'Mayer Dua Arena, an indoor football turf. See open slots and book from your phone.'), over, bare, s } = Astro.props;
@@ -25,6 +25,8 @@ const has = (id: string) => s?.site.sections.some((x) => x.id === id && x.on);
     <meta name="description" content={description} />
     <meta name="theme-color" content={c.deep} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <link rel="manifest" href={bare ? '/admin.webmanifest' : '/site.webmanifest'} />
     {[400, 700].map((w) => <link rel="preload" href={`/fonts/anek-${t('bn', 'lat')}-${w}.woff2`} as="font" type="font/woff2" crossorigin />)}
     {Astro.props.private ? <meta name="robots" content="noindex" /> : (
       <>
@@ -33,6 +35,9 @@ const has = (id: string) => s?.site.sections.some((x) => x.id === id && x.on);
         <link rel="alternate" hreflang="en" href={site + '/en' + (path === '/' ? '' : path)} />
       </>
     )}
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={site + to(path)} />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta property="og:title" content={full} />
     <meta property="og:description" content={description} />
     <meta property="og:image" content={site + '/og.jpg'} />

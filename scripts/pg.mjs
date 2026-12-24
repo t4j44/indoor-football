@@ -26,7 +26,8 @@ export async function startPg(dir, port, flags = '') {
   return { url: `postgres://postgres:local@127.0.0.1:${port}/postgres`, stop: () => ctl('stop', '-m', 'fast') };
 }
 export async function migrate(url) {
-  const sql = postgres(url, { max: 1, prepare: false, onnotice: () => {} });
+  const tls = /@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url) || /[?&](ssl|sslmode)=/.test(url) ? {} : { ssl: 'require' };
+  const sql = postgres(url, { max: 1, prepare: false, ...tls, onnotice: () => {} });
   const dir = new URL('../db/', import.meta.url);
   try {
     await sql`create table if not exists migrations (name text primary key, at timestamptz not null default now())`;
@@ -35,6 +36,9 @@ export async function migrate(url) {
     for (const f of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
       if (done.has(f)) continue;
       await sql.begin(async (tx) => {
+        // Two deploys at once: the second waits, then finds the work done.
+        await tx`select pg_advisory_xact_lock(862103)`;
+        if ((await tx`select 1 from migrations where name = ${f}`).length) return;
         await tx.unsafe(readFileSync(new URL(f, dir), 'utf8'));
         await tx`insert into migrations (name) values (${f})`;
       });

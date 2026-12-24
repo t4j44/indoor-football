@@ -6,14 +6,16 @@ export const json = (data: unknown, status = 200) =>
 
 export const handle = (fn: (ctx: APIContext) => Promise<unknown>) => async (ctx: APIContext) => {
   try {
-    return json((await fn(ctx)) ?? { ok: true });
+    const r = (await fn(ctx)) ?? { ok: true };
+    return r instanceof Response ? r : json(r);
   } catch (e) {
     if (e instanceof AppError) return json({ error: e.code, message: e.message, ...e.extra }, e.status);
-    console.error(e);
+    console.error(ctx.request.method, ctx.url.pathname.replace(/^\/api\/b\/.*/, '/api/b/…'), e);
     return json({ error: 'server', message: 'কিছু একটা সমস্যা হয়েছে। একটু পরে আবার চেষ্টা করুন।' }, 500);
   }
 };
 export const body = async (ctx: APIContext, limit = 20000): Promise<any> => {
+  if (Number(ctx.request.headers.get('content-length')) > limit * 4) throw new AppError('too_big', 'অনুরোধটি সঠিক নয়।', 413);
   const text = await ctx.request.text();
   if (text.length > limit) throw new AppError('too_big', 'অনুরোধটি সঠিক নয়।', 413);
   try { const v = JSON.parse(text || '{}'); if (v && typeof v === 'object') return v; } catch {}

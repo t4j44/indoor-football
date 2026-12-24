@@ -7,6 +7,8 @@ import { gatewayOn } from '../lib/gateway';
 import { CACHE, shell } from '../lib/pages';
 import { daysHtml, firstDay, slotsHtml } from '../lib/quick';
 import { say } from '../lib/site';
+import { createHash } from 'node:crypto';
+import { siteUrl } from '../lib/env';
 import { BANDS, fmt, tr } from '../lib/time';
 const { lang } = Astro.locals, t = tr(lang), { num, taka, hourRange } = fmt(lang), home = lang === 'en' ? '/en' : '';
 const { s, images, reviews } = await shell();
@@ -19,10 +21,21 @@ const bands = BANDS.map((b, i) => ({ ...b, to: BANDS[i + 1]?.from ?? 30 })).filt
 const pays = gatewayOn() ? t('বিকাশ, নগদ, রকেট বা কার্ডে', 'bKash, Nagad, Rocket or card') : [s.bkash && t('বিকাশ', 'bKash'), s.nagad && t('নগদ', 'Nagad')].filter(Boolean).join(t(' বা ', ' or ')) + t('ে', '');
 const fill = (x: string) => x.replaceAll('{advance}', taka(s.advance)).replaceAll('{hold}', num(s.holdMinutes)).replaceAll('{cancel}', num(s.cancelHours)).replaceAll('{max}', num(s.maxSlots));
 const address = say(lang, site.address), directions = lines(say(lang, site.directions));
+// Fetches the booking page as soon as a finger or mouse nears its link. The security policy admits it by fingerprint.
+const preload = JSON.stringify({ prefetch: [{ urls: [home + '/booking'], eagerness: 'moderate' }] });
+Astro.csp?.insertScriptHash(`sha256-${createHash('sha256').update(preload).digest('base64')}`);
+// Tells Google this is a sports venue, so opening hours, phone and map can show in search.
+const allDay = s.openTo - s.openFrom === 24, clock = (h: number) => String(h % 24).padStart(2, '0') + ':00', url = siteUrl(Astro.request);
+const place = s.configured && JSON.stringify({
+  '@context': 'https://schema.org', '@type': 'SportsActivityLocation', name: t('মায়ের দোয়া এরিনা', 'Mayer Dua Arena'), url: url + (home || '/'), image: url + '/og.jpg',
+  telephone: s.phone || undefined, address: address || undefined, hasMap: site.mapUrl || undefined, currenciesAccepted: 'BDT',
+  openingHoursSpecification: { '@type': 'OpeningHoursSpecification', dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], opens: allDay ? '00:00' : clock(s.openFrom), closes: allDay ? '23:59' : clock(s.openTo) },
+}).replace(/</g, '\\u003c');
 const week = t('রবি–বৃহস্পতি', 'Sun–Thu'), end = t('শুক্র–শনি', 'Fri–Sat');
 ---
 <Page title={t('ইনডোর ফুটবল টার্ফ বুকিং', 'Indoor football turf booking')} over s={s}>
-  <script type="speculationrules" slot="head" is:inline set:html={JSON.stringify({ prefetch: [{ urls: [home + '/booking'], eagerness: 'moderate' }] })} />
+  <script type="speculationrules" slot="head" is:inline set:html={preload} />
+  {place && <script type="application/ld+json" slot="head" is:inline set:html={place} />}
   <section class="hero">
     <canvas id="arena" aria-hidden="true"></canvas>
     <div class="say wrap">

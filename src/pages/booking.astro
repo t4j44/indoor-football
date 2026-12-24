@@ -14,6 +14,7 @@ Astro.response.headers.set('cache-control', CACHE);
 const { weekday, weekend, advance, maxSlots, holdMinutes, cancelHours } = s;
 ---
 <Page title={t('স্লট বুক করুন', 'Book a slot')} s={s}>
+  <noscript><p class="wrap err" style="padding-top:20px">{t('বুকিং করতে ব্রাউজারে JavaScript চালু করুন', 'Turn on JavaScript in your browser to book')}{s.phone && t(`, অথবা ${s.phone} নম্বরে কল করুন`, `, or call ${s.phone}`)}{t('।', '.')}</p></noscript>
   {s.configured && s.acceptOnline
     ? <Booking client:load lang={lang} days={days} day={day.day} s={{ weekday, weekend, advance, maxSlots, holdMinutes, cancelHours }} />
     : <div class="book"><h1>{t('অনলাইন বুকিং এখন বন্ধ আছে', 'Online booking is closed right now')}</h1>{s.phone && <a class="btn" href={'tel:' + s.phone}>{t('কল করে বুক করুন', 'Call to book')}</a>}</div>}

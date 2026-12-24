@@ -1,8 +1,7 @@
 import type { APIContext } from 'astro';
 import { db } from '../../../lib/db';
-import { gatewayPaid } from '../../../lib/engine';
 import { gatewayOn, verifyPayment } from '../../../lib/gateway';
-import { notify } from '../../../lib/notify';
+import { settle } from '../../../lib/settle';
 
 /** "ipn" is server to server, "return" is the customer's browser. Both do the same work; whichever lands first wins. */
 export async function POST(ctx: APIContext) {
@@ -12,10 +11,7 @@ export async function POST(ctx: APIContext) {
   let failed = false;
   try {
     const ok = valId ? await verifyPayment(valId) : null;
-    if (ok) {
-      const { booking, changed } = await gatewayPaid(db(), ok.paymentId, ok.trx, ok.amount);
-      if (changed) await notify(booking.status === 'confirmed' ? 'নতুন বুকিং নিশ্চিত, টাকা পেয়েছি' : 'রিফান্ড দিতে হবে', booking);
-    }
+    if (ok) await settle(db(), ok);
   } catch (e) { console.error(e); failed = true; }
   // A 500 makes the gateway send the notification again.
   if (ctx.params.kind === 'ipn') return new Response(failed ? 'retry' : 'ok', { status: failed ? 500 : 200 });
