@@ -188,8 +188,8 @@ try {
     await admin.setViewport({ width: 1280, height: 800 }); await shot(admin, 'admin-desktop');
   });
   await step('nothing is wider than a phone', async () => {
-    const p = await person(360, 740);
-    for (const u of ['/', '/en', '/booking', '/en/booking', '/find', '/en/policy']) { await p.goto(SITE + u); const w = await p.evaluate(() => document.documentElement.scrollWidth); assert.ok(w <= 360, `${u} is ${w}px wide`); }
+    const p = await person(320, 640);
+    for (const u of ['/', '/en', '/booking', '/en/booking', '/find', '/en/policy', '/en/nope']) { await p.goto(SITE + u); const w = await p.evaluate(() => document.documentElement.scrollWidth); assert.ok(w <= 320, `${u} is ${w}px wide`); }
   });
   await step('online payment whose confirmation never arrived is found again', async () => {
     const p = await person();

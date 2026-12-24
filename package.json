@@ -15,7 +15,7 @@
     "admin:password": "node scripts/admin-password.mjs",
     "test": "vitest run",
     "test:e2e": "node tests/e2e.mjs",
-    "check": "tsc --noEmit"
+    "check": "astro sync && tsc --noEmit"
   },
   "dependencies": {
     "@astrojs/node": "^11.2.2",
